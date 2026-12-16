@@ -315,6 +315,12 @@ class FakeApiClient:
             'leaderboard unavailable', status_code=404
         )
 
+        self.skip_segments_calls = []
+        self.skip_segments_result = []
+        self.skip_segments_error = SponsorBlockApiUnavailable(
+            'skipSegments unavailable', status_code=503
+        )
+
     def search_segments(self, video_id, *, page=0, **kwargs):
         self.search_calls.append({'video_id': video_id, 'page': page, 'kwargs': kwargs})
         if self.search_error is not None:
@@ -420,6 +426,26 @@ class FakeApiClient:
         if self.leaderboard_error is not None:
             raise self.leaderboard_error
         return copy.deepcopy(self.leaderboard_result)
+
+    def skip_segments(
+        self,
+        video_id,
+        *,
+        cid=None,
+        categories=None,
+        required_segments=None,
+        action_types=None,
+    ):
+        self.skip_segments_calls.append({
+            'video_id': video_id,
+            'cid': cid,
+            'categories': list(categories) if categories is not None else None,
+            'required_segments': list(required_segments) if required_segments is not None else None,
+            'action_types': list(action_types) if action_types is not None else None,
+        })
+        if self.skip_segments_error is not None:
+            raise self.skip_segments_error
+        return copy.deepcopy(self.skip_segments_result)
 
 
 class SearchFilterTests(SimpleTestCase):
@@ -1070,6 +1096,21 @@ class BrowserViewTests(SimpleTestCase):
         lock_actions = sorted(tuple(call['action_types']) for call in self.api.lock_calls)
         self.assertEqual(lock_actions, [('full',), ('mute',), ('skip',)])
         self.assertEqual(set(self.api.user_info_calls), {USER1, USER2})
+
+    def test_video_page_marks_segments_missing_from_skip_segments_as_hidden(self):
+        self.api.skip_segments_error = None
+        self.api.skip_segments_result = [{'UUID': UUID1}]
+        self.api.search_result['segments'][1]['hidden'] = 0
+
+        response = self.client.get(self.video_url)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, '未在 skipSegments 中返回 (已隐藏或未生效)')
+        segments = response.context['segments']
+        self.assertTrue(segments[0].active_in_skip)
+        self.assertFalse(segments[1].active_in_skip)
+        self.assertEqual(segments[0].hidden_display, '—')
+        self.assertEqual(segments[1].hidden_display, '✅')
 
     def test_video_unfiltered_page_two_reuses_page_count(self):
         response = self.client.get(self.video_url + '?page=2')

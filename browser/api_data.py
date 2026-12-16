@@ -23,6 +23,7 @@ from .categories import (
     CATEGORY_CHOICES,
     CATEGORY_LABELS,
     action_type_label,
+    category_api_values,
     category_label,
     normalize_category_key,
 )
@@ -342,6 +343,45 @@ def fetch_total_segment_count(video_id: str, *, client=None) -> int:
     data = _search_segments(api, video_id, 0, default_api_kwargs())
     raw_segments = data.get('segments') if isinstance(data.get('segments'), list) else []
     return max(0, _as_int(data.get('segmentCount'), len(raw_segments)))
+
+
+def fetch_active_segment_uuids(video_id: str, *, client=None) -> set[str] | None:
+    """Return UUIDs of currently active (non-hidden) segments from ``skipSegments``.
+
+    Returns ``set()`` when the API responds with 404 (no active segments), and
+    ``None`` when ``skipSegments`` fails so callers do not falsely mark segments
+    as hidden.
+    """
+    if not video_id:
+        return None
+    api = client or get_client()
+    try:
+        items = api.skip_segments(
+            video_id,
+            categories=category_api_values(CATEGORY_LABELS),
+            action_types=list(ACTION_TYPE_LABELS),
+        )
+    except SponsorBlockApiNotFound:
+        return set()
+    except SponsorBlockApiError as exc:
+        logger.warning('Could not load skipSegments for %s: %s', video_id, exc)
+        return None
+    if not isinstance(items, list):
+        return None
+    return {
+        _as_text(item.get('UUID'))
+        for item in items
+        if isinstance(item, dict) and _as_text(item.get('UUID'))
+    }
+
+
+def apply_active_segment_uuids(segments: Iterable[Segment], active_uuids: set[str] | None) -> None:
+    """Cross-reference segments against ``skipSegments`` UUIDs."""
+    if active_uuids is None:
+        return
+    for segment in segments:
+        if segment.uuid:
+            segment.active_in_skip = segment.uuid in active_uuids
 
 
 def fetch_lock_groups(video_id: str, *, client=None) -> dict[str, list[Lock] | None]:

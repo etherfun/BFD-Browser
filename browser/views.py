@@ -26,6 +26,8 @@ from .api_config import (
     validate_api_base,
 )
 from .api_data import (
+    apply_active_segment_uuids,
+    fetch_active_segment_uuids,
     fetch_home_dashboard,
     fetch_lock_groups,
     fetch_overview_stats,
@@ -193,6 +195,8 @@ def video_detail(request, videoid):
         else:
             total_submissions = fetch_total_segment_count(videoid, client=client)
         lock_groups = fetch_lock_groups(videoid, client=client)
+        active_uuids = fetch_active_segment_uuids(videoid, client=client)
+        apply_active_segment_uuids(page.segments, active_uuids)
     except SponsorBlockApiError as exc:
         return _error_response(request, exc)
 
@@ -229,6 +233,8 @@ def uuid_detail(request, uuid):
         else:
             total_submissions = fetch_total_segment_count(segment.video_id, client=client)
         lock_groups = fetch_lock_groups(segment.video_id, client=client)
+        active_uuids = fetch_active_segment_uuids(segment.video_id, client=client)
+        apply_active_segment_uuids([segment, *page.segments], active_uuids)
     except SponsorBlockApiError as exc:
         return _error_response(request, exc)
 

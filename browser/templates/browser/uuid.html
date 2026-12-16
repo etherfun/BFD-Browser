@@ -105,7 +105,7 @@
                         </div>
                         <div>
                             <div class="user-stat-label">隐藏</div>
-                            <div class="user-stat-value"><span{% if segment.hidden %} title="{% if segment.hidden == 2 %}该片段被自动审核机制隐藏{% else %}该片段因视频时长变化被隐藏{% endif %}"{% endif %}>{{ segment.hidden_display }}</span></div>
+                            <div class="user-stat-value"><span{% if segment.hidden_title %} title="{{ segment.hidden_title }}"{% endif %}>{{ segment.hidden_display }}</span></div>
                         </div>
                         <div>
                             <div class="user-stat-label">伪隐藏</div>

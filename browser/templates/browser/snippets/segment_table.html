@@ -121,7 +121,7 @@
                         <td class="text-nowrap">{{ segment.views }}</td>
                         <td><span{% if segment.description %} title="{{ segment.description }}"{% endif %}>{{ segment.category_display }}</span></td>
                         <td class="text-nowrap"><span{% if segment.action_type %} title="{{ segment.action_type }}"{% endif %}>{{ segment.action_icon }}</span></td>
-                        <td class="text-nowrap"><span{% if segment.hidden %} title="{% if segment.hidden == 2 %}该片段被自动审核机制隐藏{% else %}该片段因视频时长变化被隐藏{% endif %}"{% endif %}>{{ segment.hidden_display }}</span></td>
+                        <td class="text-nowrap"><span{% if segment.hidden_title %} title="{{ segment.hidden_title }}"{% endif %}>{{ segment.hidden_display }}</span></td>
                         <td class="text-nowrap"><span{% if segment.shadow_hidden %} title="该片段已被伪隐藏"{% endif %}>{{ segment.shadow_hidden_display }}</span></td>
                         <td>
                             {% if segment.uuid %}

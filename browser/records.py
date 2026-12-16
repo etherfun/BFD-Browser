@@ -92,6 +92,7 @@ class Segment:
     user_agent: str = ''
     reputation: int = 0
     hashed_video_id: str = ''
+    active_in_skip: bool | None = None
 
     @property
     def video_linkable(self) -> bool:
@@ -142,7 +143,21 @@ class Segment:
 
     @property
     def hidden_display(self) -> str:
-        return '❌' if self.hidden else '—'
+        if self.hidden:
+            return '❌'
+        if self.active_in_skip is False:
+            return '✅'
+        return '—'
+
+    @property
+    def hidden_title(self) -> str:
+        if self.hidden == 2:
+            return '该片段被自动审核机制隐藏'
+        if self.hidden:
+            return '该片段因视频时长变化被隐藏'
+        if self.active_in_skip is False:
+            return '未在 skipSegments 中返回 (已隐藏或未生效)'
+        return ''
 
     @property
     def shadow_hidden_display(self) -> str:
