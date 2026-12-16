@@ -61,7 +61,8 @@
                     <span class="footer-mark"><img src="/BFD-Browser/logo.png" alt=""></span>
                     <div>
                         数据通过 SponsorBlock 兼容 API 按需获取, 页面不保存数据库镜像.
-                        <a href="/BFD-Browser/#/settings">API 设置</a>
+                        <a href="/BFD-Browser/#/settings">API 设置</a><span class="footer-badge" id="footerBadge" title="当前使用自定义 API 地址" hidden>自定义</span>
+                        <div class="footer-api" id="footerApi" hidden>API: <a id="footerApiLink" href="#" target="_blank" rel="noopener noreferrer"></a></div>
                     </div>
                 </div>
                 <div class="app-footer-license">
@@ -79,11 +80,26 @@
     <script>
         (function () {
             var button = document.getElementById('darkmode');
-            if (!button) return;
-            button.addEventListener('click', function () {
-                if (typeof darkmode !== 'undefined') darkmode.toggleDarkMode();
-                else document.documentElement.classList.toggle('dark');
-            });
+            if (button) {
+                button.addEventListener('click', function () {
+                    if (typeof darkmode !== 'undefined') darkmode.toggleDarkMode();
+                    else document.documentElement.classList.toggle('dark');
+                });
+            }
+            try {
+                var api = localStorage.getItem('bfd_api_base') || '';
+                if (api) {
+                    var badge = document.getElementById('footerBadge');
+                    var wrap = document.getElementById('footerApi');
+                    var link = document.getElementById('footerApiLink');
+                    if (badge) badge.hidden = false;
+                    if (wrap) wrap.hidden = false;
+                    if (link) {
+                        link.textContent = api;
+                        link.href = api;
+                    }
+                }
+            } catch (error) {}
         })();
     </script>
 </body>
