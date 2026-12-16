@@ -757,11 +757,12 @@
         return { tiles: tiles, todayTiles: todayTiles, errorMessage: errors.length ? STATS_ERROR_MESSAGE : '', categories: categories, history: history };
     }
 
-    async function fetchLeaderboard(sort) {
+    async function fetchLeaderboard(sort, page) {
+        const targetPage = Math.max(1, asInt(page, 1));
         try {
-            const payload = await apiGet('leaderboard', { sort: sort, page: 1, limit: 10 });
-            if (!payload || !Array.isArray(payload.rows)) return [];
-            return payload.rows.map(function (row) {
+            const payload = await apiGet('leaderboard', { sort: sort, page: targetPage, limit: 10 });
+            if (!payload || !Array.isArray(payload.rows)) return null;
+            const rows = payload.rows.map(function (row) {
                 const userId = asText(row.publicUserID);
                 const userName = asText(row.userName);
                 return {
@@ -773,13 +774,22 @@
                     savedDays: (asFloat(row.savedMs) / 86400000).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' 天',
                 };
             });
+            const p = payload.pagination && typeof payload.pagination === 'object' ? payload.pagination : {};
+            const curPage = Math.max(1, asInt(p.page, targetPage));
+            const total = Math.max(0, asInt(p.total, rows.length));
+            const totalPages = Math.max(1, asInt(p.totalPages, 1));
+            return { rows: rows, page: curPage, total: total, totalPages: totalPages };
         } catch (error) {
-            return [];
+            return null;
         }
     }
 
-    function leaderboardSectionHtml(rows, activeSort, loading) {
+    function leaderboardSectionHtml(state, activeSort, loading) {
+        const rows = state && Array.isArray(state.rows) ? state.rows : [];
         if (!rows.length && !loading) return '';
+        const curPage = state ? Math.max(1, state.page) : 1;
+        const total = state ? Math.max(0, state.total) : rows.length;
+        const totalPages = state ? Math.max(1, state.totalPages) : 1;
         const sorts = [
             ['submissions', '提交片段'],
             ['skips', '跳过次数'],
@@ -798,12 +808,31 @@
                 '<td class="text-nowrap text-end">' + esc(row.savedDays) + '</td>' +
             '</tr>';
         }).join('');
+        const pager = totalPages > 1
+            ? '<div class="table-pagination-inner mt-3">' +
+                '<div class="table-summary">第 ' + esc(curPage) + ' / ' + esc(totalPages) + ' 页 · 共 ' + esc(fmtNumber(total)) + ' 位</div>' +
+                '<nav aria-label="排行榜分页"><ul class="pagination mb-0">' +
+                    '<li class="page-item' + (curPage <= 1 || loading ? ' disabled' : '') + '">' +
+                        (curPage > 1 && !loading
+                            ? '<button type="button" class="page-link" data-rank-page="' + (curPage - 1) + '">上一页</button>'
+                            : '<span class="page-link">上一页</span>') +
+                    '</li>' +
+                    '<li class="page-item disabled"><span class="page-link">' + esc(curPage) + ' / ' + esc(totalPages) + '</span></li>' +
+                    '<li class="page-item' + (curPage >= totalPages || loading ? ' disabled' : '') + '">' +
+                        (curPage < totalPages && !loading
+                            ? '<button type="button" class="page-link" data-rank-page="' + (curPage + 1) + '">下一页</button>'
+                            : '<span class="page-link">下一页</span>') +
+                    '</li>' +
+                '</ul></nav>' +
+              '</div>'
+            : '';
         return '<section class="page-section glass glow-border" id="leaderboardSection">' +
-            '<div class="section-head"><h2 class="section-title">贡献排行榜</h2><div class="d-flex flex-wrap align-items-center gap-2"><span class="section-sub">Top 10</span>' + buttons + '</div></div>' +
+            '<div class="section-head"><h2 class="section-title">贡献排行榜</h2><div class="d-flex flex-wrap align-items-center gap-2">' + (total ? '<span class="section-sub">共 ' + esc(fmtNumber(total)) + ' 位贡献者</span>' : '') + buttons + '</div></div>' +
             '<div class="table-container"><div class="table-responsive"><table class="table table-hover modern-table align-middle">' +
                 '<thead><tr><th scope="col">排名</th><th scope="col">贡献者</th><th scope="col" class="text-end">提交片段</th><th scope="col" class="text-end">跳过次数</th><th scope="col" class="text-end">节省时间</th></tr></thead>' +
                 '<tbody>' + body + '</tbody>' +
             '</table></div></div>' +
+            pager +
         '</section>';
     }
 
@@ -860,12 +889,23 @@
         );
         bindHomeEvents();
         let activeSort = 'submissions';
-        let currentRows = [];
+        let activePage = 1;
+        let currentLeaderboard = { rows: [], page: 1, total: 0, totalPages: 1 };
 
-        function renderLeaderboard(rows, sort, loading) {
+        async function loadLeaderboard(nextSort, nextPage) {
+            activeSort = nextSort;
+            activePage = nextPage;
+            renderLeaderboard(currentLeaderboard, activeSort, true);
+            const nextData = await fetchLeaderboard(activeSort, activePage);
+            if (token !== currentToken) return;
+            if (nextData && nextData.rows.length) currentLeaderboard = nextData;
+            renderLeaderboard(currentLeaderboard, activeSort, false);
+        }
+
+        function renderLeaderboard(state, sort, loading) {
             const container = document.getElementById('leaderboardSection') || document.getElementById('leaderboardSlot');
             if (!container) return;
-            const html = leaderboardSectionHtml(rows, sort, loading);
+            const html = leaderboardSectionHtml(state, sort, loading);
             if (!html) {
                 container.outerHTML = '<div id="leaderboardSlot"></div>';
                 return;
@@ -874,15 +914,17 @@
             const section = document.getElementById('leaderboardSection');
             if (!section) return;
             section.querySelectorAll('[data-rank-sort]').forEach(function (btn) {
-                btn.addEventListener('click', async function () {
+                btn.addEventListener('click', function () {
                     const nextSort = btn.getAttribute('data-rank-sort');
                     if (!nextSort || nextSort === activeSort) return;
-                    activeSort = nextSort;
-                    renderLeaderboard(currentRows, activeSort, true);
-                    const nextRows = await fetchLeaderboard(activeSort);
-                    if (token !== currentToken) return;
-                    if (nextRows.length) currentRows = nextRows;
-                    renderLeaderboard(currentRows, activeSort, false);
+                    loadLeaderboard(nextSort, 1);
+                });
+            });
+            section.querySelectorAll('[data-rank-page]').forEach(function (btn) {
+                btn.addEventListener('click', function () {
+                    const nextPage = asInt(btn.getAttribute('data-rank-page'), 1);
+                    if (nextPage < 1 || nextPage === activePage) return;
+                    loadLeaderboard(activeSort, nextPage);
                 });
             });
         }
@@ -890,16 +932,16 @@
         try {
             const results = await Promise.all([
                 fetchOverviewStats(),
-                fetchLeaderboard(activeSort),
+                fetchLeaderboard(activeSort, activePage),
             ]);
             if (token !== currentToken) return;
             const overview = results[0];
-            currentRows = results[1];
+            if (results[1]) currentLeaderboard = results[1];
             const slot = document.getElementById('overviewSlot');
             if (slot) slot.outerHTML = overviewSectionHtml(overview.tiles, overview.errorMessage);
             const todaySlot = document.getElementById('todaySlot');
             if (todaySlot) todaySlot.outerHTML = todayStatsSectionHtml(overview.todayTiles);
-            renderLeaderboard(currentRows, activeSort, false);
+            renderLeaderboard(currentLeaderboard, activeSort, false);
             const communitySlot = document.getElementById('communitySlot');
             if (communitySlot) communitySlot.outerHTML = communityDetailsSectionHtml(overview.categories, overview.history);
         } catch (error) {
