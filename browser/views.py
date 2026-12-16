@@ -1,284 +1,413 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-import datetime
-from typing import Dict, Any
-from urllib.parse import urlparse, parse_qs
-from math import ceil, floor
+"""Read-only, API-backed views for the SponsorBlock browser."""
+from __future__ import annotations
 
-from dateutil.parser import isoparse
-import timeago
+import logging
+import re
+from urllib.parse import urlencode, urlparse, urlsplit
 
-from django.http import HttpResponseRedirect, Http404
-from django.shortcuts import render
+from django.http import Http404
+from django.shortcuts import redirect, render
 from django.urls import reverse
-from django.db.models import Sum, QuerySet, Q
-from django_filters.views import FilterView
-from django_tables2.views import SingleTableMixin
-from django_tables2 import SingleTableView
+from django.views.decorators.http import require_GET, require_http_methods
 
-from .models import Config, Username, Lockcategory, Sponsortime, Vipuser, Warnings
-from .tables import SponsortimeTable, VideoTable, UsernameTable, UserIDTable
-from .filters import VideoFilter, UsernameFilter, UserIDFilter
+from .api_client import (
+    SponsorBlockApiBadRequest,
+    SponsorBlockApiError,
+    SponsorBlockApiNotFound,
+    get_client,
+)
+from .api_config import (
+    API_COOKIE_MAX_AGE,
+    API_COOKIE_NAME,
+    get_api_base_state,
+    get_effective_api_base,
+    normalize_api_base,
+    validate_api_base,
+)
+from .api_data import (
+    fetch_lock_groups,
+    fetch_overview_stats,
+    fetch_segment,
+    fetch_segment_page,
+    fetch_total_segment_count,
+    fetch_user,
+    fetch_username_matches,
+    friendly_api_error,
+)
+from .categories import ACTION_TYPE_CHOICES, CATEGORY_CHOICES
+from .filters import parse_search_filters
+
+logger = logging.getLogger(__name__)
+
+BVID_PATTERN = re.compile(r'^BV[0-9A-Za-z]{10}$')
+VIDEO_PATH_PATTERN = re.compile(r'^/video/(BV[0-9A-Za-z]{10})(?:/|$)')
+NOT_FOUND_MESSAGE = '未找到你要查找的内容, 请检查输入的 ID 或链接是否正确.'
 
 
-china_tz = datetime.timezone(datetime.timedelta(hours=8))
+def is_bvid(value: str) -> bool:
+    return bool(BVID_PATTERN.fullmatch(value or ''))
 
 
-def updated() -> str:
-    value = Config.objects.filter(key='updated').values_list('value', flat=True).first()
-    if not value:
-        return '更新时间未知'
+def extract_video_id(value: str) -> str:
+    """Accept a BVID or a 小电视 video URL and return the BVID."""
+    raw = (value or '').strip()
+    if is_bvid(raw):
+        return raw
 
+    candidate = raw
+    if not candidate.startswith(('http://', 'https://')):
+        candidate = 'https://' + candidate
     try:
-        date = isoparse(value).astimezone(china_tz)
-    except (TypeError, ValueError):
-        return '更新时间未知'
-
-    now = datetime.datetime.now(tz=china_tz)
-    return f'{date.strftime("%Y-%m-%d %H:%M:%S")} ({timeago.format(date, now, "zh_CN")})'
-
-
-def get_yt_video_id(url):
-    """Returns the Video ID extracted from the given YouTube URL."""
-
-    if not url.startswith(('http://', 'https://')):
-        url = 'https://' + url
-
-    query = urlparse(url)
-
-    if query.hostname is None:
-        raise ValueError('No hostname found')
-
-    if 'youtube.com' in query.hostname:
-        if query.path == '/watch':
-            return parse_qs(query.query).get('v', [None])[0]
-        if query.path.startswith(('/embed/', '/v/')):
-            return query.path.split('/')[2]
-    elif 'youtu.be' in query.hostname:
-        return query.path.lstrip('/')
-
-    raise ValueError('Not a YouTube URL')
+        parsed = urlparse(candidate)
+    except ValueError as exc:
+        raise ValueError('无法解析视频链接') from exc
+    host = (parsed.hostname or '').lower()
+    if host == 'bilibili.com' or host.endswith('.bilibili.com'):
+        match = VIDEO_PATH_PATTERN.match(parsed.path)
+        if match:
+            return match.group(1)
+    raise ValueError('无法从输入中识别视频 ID')
 
 
-def populate_context(context, filter_args):
-    context['user_submissions'] = Sponsortime.objects.filter(**filter_args).count()
-    context['user_ignored'] = Sponsortime.objects.filter(**filter_args).filter(votes__lte=-2).count()
-    context['user_hidden'] = Sponsortime.objects.filter(**filter_args).filter(votes__gte=-1).filter(
-        Q(hidden=1) | Q(shadowhidden__gte=1)).count()
-    if context['user_submissions'] != 0:
-        context['percent_ignored'] = round(context['user_ignored'] / context['user_submissions'] * 100, 1)
-    else:
-        context['percent_ignored'] = 0.0
-    context['views'] = Sponsortime.objects.filter(**filter_args).aggregate(Sum('views'))['views__sum']
-    context['ignored_views'] = Sponsortime.objects.filter(**filter_args).filter(votes__lte=-2).aggregate(Sum('views'))[
-        'views__sum']
-    if context['ignored_views'] is None or context['views'] == 0:
-        context['ignored_views'] = 0
-        context['percent_ignored_views'] = 0.0
-    else:
-        context['percent_ignored_views'] = round(context['ignored_views'] / context['views'] * 100, 1)
-    context['updated'] = updated()
+def _api_client(request):
+    return get_client(base_url=get_effective_api_base(request))
 
 
-def populate_context_video_details(context, videoid):
-    context['videoid'] = videoid
-    context['submissions'] = Sponsortime.objects.filter(videoid=videoid).count()
-    context['ignored'] = Sponsortime.objects.filter(videoid=videoid).filter(votes__lte=-2).count()
-    context['hidden'] = Sponsortime.objects.filter(videoid=videoid).filter(votes__gte=-1).filter(
-        Q(hidden=1) | Q(shadowhidden__gte=1)).count()
-
-    context['lockcategories_skip'] = context['lockcategories_mute'] = context['lockcategories_full'] = None
-    lockcategories = Lockcategory.objects.filter(videoid=videoid)
-    lockcategories_skip = lockcategories.filter(actiontype='skip')
-    lockcategories_mute = lockcategories.filter(actiontype='mute')
-    lockcategories_full = lockcategories.filter(actiontype='full')
-    if lockcategories_skip:
-        context['lockcategories_skip'] = lockcategories_skip
-    if lockcategories_mute:
-        context['lockcategories_mute'] = lockcategories_mute
-    if lockcategories_full:
-        context['lockcategories_full'] = lockcategories_full
-
-
-def resolve_username(userid):
+def _safe_next_url(value) -> str:
+    """Return a safe local path to redirect to after saving, or ``''``."""
+    raw = (value or '').strip()
+    if not raw or len(raw) > 2048:
+        return ''
+    if not raw.startswith('/') or raw.startswith('//'):
+        return ''
+    if '\\' in raw or any(ord(char) < 0x20 or ord(char) == 0x7F for char in raw):
+        return ''
     try:
-        return Username.objects.get(userid=userid).username
-    except Username.DoesNotExist:
+        parts = urlsplit(raw)
+    except ValueError:
+        return ''
+    if parts.scheme or parts.netloc:
+        return ''
+    settings_path = reverse('api_settings')
+    if parts.path == settings_path or parts.path.startswith(settings_path):
+        return ''
+    return raw
+
+
+def _setup_redirect(request):
+    """Send first-time visitors to the API settings page when no API is set."""
+    if get_api_base_state(request)['api_base_url']:
         return None
+    query = {'setup': '1'}
+    next_url = request.get_full_path()
+    if next_url:
+        query['next'] = next_url
+    return redirect(reverse('api_settings') + '?' + urlencode(query))
 
 
-class FilteredSponsortimeListView(SingleTableView):
-    table_class = SponsortimeTable
-    template_name = 'browser/index.html'
-
-    def get_queryset(self) -> list:
-        qs = Sponsortime.objects.order_by('-timesubmitted')[:10]
-        return list(qs)
-
-    def get_context_data(self, **kwargs: Dict[str, Any]) -> Dict[str, Any]:
-        context = super().get_context_data(**kwargs)
-
-        context['updated'] = updated()
-        return context
-
-    def get(self, request, *args, **kwargs):
-        videoid = request.GET.get('videoid')
-        if videoid:
-            videoid = get_yt_video_id(videoid) if len(videoid) > 12 else videoid
-            return HttpResponseRedirect(reverse('video', args=[videoid]))
-        username = request.GET.get('username')
-        if username:
-            return HttpResponseRedirect(reverse('username', args=[username]))
-        userid = request.GET.get('userid')
-        if userid:
-            return HttpResponseRedirect(reverse('userid', args=[userid]))
-        uuid = request.GET.get('uuid')
-        if uuid:
-            return HttpResponseRedirect(reverse('uuid', args=[uuid]))
-        return super().get(request, *args, **kwargs)
+def _search_error_context(request, search_error: str | None = None) -> dict:
+    client = _api_client(request)
+    tiles, stat_error = fetch_overview_stats(client=client)
+    return {
+        'overview_stats': tiles,
+        'stat_error': stat_error,
+        'search_error': search_error or '',
+    }
 
 
-class FilteredVideoListView(SingleTableMixin, FilterView):
-    def __init__(self):
-        super().__init__()
-        self.videoid = None
-
-    def get_queryset(self) -> QuerySet:
-        self.videoid = self.kwargs['videoid']
-        return Sponsortime.objects.filter(videoid=self.videoid).order_by('-timesubmitted')
-
-    def get_context_data(self, **kwargs: Dict[str, Any]) -> Dict[str, Any]:
-
-        context = super().get_context_data(**kwargs)
-
-        populate_context_video_details(context, self.videoid)
-        context['updated'] = updated()
-        return context
-
-    table_class = VideoTable
-    template_name = 'browser/video.html'
-    filterset_class = VideoFilter
+def _error_response(request, exc: SponsorBlockApiError, *, message: str | None = None):
+    if isinstance(exc, SponsorBlockApiNotFound):
+        status = 404
+    elif isinstance(exc, SponsorBlockApiBadRequest):
+        status = 400
+    else:
+        status = 503
+    context = {
+        'message': message or friendly_api_error(exc),
+        'status_code': status,
+    }
+    return render(request, 'browser/error.html', context, status=status)
 
 
-class FilteredUsernameListView(SingleTableMixin, FilterView):
-    def __init__(self):
-        super().__init__()
-        self.username = None
-
-    def get_queryset(self) -> QuerySet:
-        self.username = self.kwargs['username']
-        query = Sponsortime.objects.filter(user__username=self.username).order_by('-timesubmitted')
-        if not query.exists():
-            raise Http404
-        return query
-
-    def get_context_data(self, **kwargs: Dict[str, Any]) -> Dict[str, Any]:
-        context = super().get_context_data(**kwargs)
-
-        filter_args = {'user__username': self.username}
-
-        context['username'] = self.username
-        context['uniques'] = Username.objects.filter(username=self.username)
-        context['uniques_count'] = context['uniques'].count()
-        unique_userids = list(context['uniques'].values_list('userid', flat=True))
-        context['unique_userids'] = unique_userids
-        context['vip_users_count'] = Vipuser.objects.filter(userid__in=unique_userids).count()
-        context['has_vip_users'] = context['vip_users_count'] > 0
-        if len(unique_userids) == 1:
-            context['single_userid'] = unique_userids[0]
-            context['single_userid_is_vip'] = context['vip_users_count'] == 1
-
-        populate_context(context, filter_args)
-
-        return context
-
-    table_class = UsernameTable
-    template_name = 'browser/username.html'
-    filterset_class = UsernameFilter
+def _table_context(filters, page) -> dict:
+    return {
+        'segments': page.segments,
+        'segment_count': page.total_count,
+        'filter_values': filters.values,
+        'filter_error': filters.error,
+        'category_choices': CATEGORY_CHOICES,
+        'action_type_choices': ACTION_TYPE_CHOICES,
+        'page_number': page.page,
+        'total_pages': page.total_pages,
+        'page_has_previous': page.page_has_previous,
+        'page_has_next': page.page_has_next,
+        'page_previous_url': filters.page_url(page.page_previous) if page.page_has_previous else '',
+        'page_next_url': filters.page_url(page.page_next) if page.page_has_next else '',
+    }
 
 
-class FilteredUserIDListView(SingleTableMixin, FilterView):
-    def __init__(self):
-        super().__init__()
-        self.userid = None
+@require_GET
+def index(request):
+    setup = _setup_redirect(request)
+    if setup is not None:
+        return setup
 
-    def get_queryset(self) -> QuerySet:
-        self.userid = self.kwargs['userid']
-        query = Sponsortime.objects.filter(user=self.userid).order_by('-timesubmitted')
-        if not query.exists():
-            raise Http404
-        return query
+    videoid = (request.GET.get('videoid') or '').strip()
+    username = (request.GET.get('username') or '').strip()
+    userid = (request.GET.get('userid') or '').strip()
+    uuid = (request.GET.get('uuid') or '').strip()
 
-    def get_context_data(self, **kwargs: Dict[str, Any]) -> Dict[str, Any]:
-        context = super().get_context_data(**kwargs)
-
-        filter_args = {'user': self.userid}
-
-        context['userid'] = self.userid
-        context['username'] = resolve_username(self.userid)
-        context['vip'] = Vipuser.objects.filter(userid=self.userid).exists()
-        context['warnings'] = Warnings.objects.filter(userid=self.userid, enabled=1).values_list('reason', flat=True)
-
-        populate_context(context, filter_args)
-
-        return context
-
-    table_class = UserIDTable
-    template_name = 'browser/userid.html'
-    filterset_class = UserIDFilter
-
-
-class FilteredUUIDListView(SingleTableMixin, FilterView):
-    def __init__(self):
-        super().__init__()
-        self.videoid = None
-        self.uuid = None
-
-    def get_queryset(self) -> QuerySet:
+    if videoid:
         try:
-            self.uuid = Sponsortime.objects.get(uuid=self.kwargs['uuid'])
-        except Sponsortime.DoesNotExist as exc:
-            raise Http404 from exc
-        self.videoid = self.uuid.videoid
-        return Sponsortime.objects.filter(videoid=self.videoid).order_by('-timesubmitted')
+            return redirect('video', videoid=extract_video_id(videoid))
+        except ValueError:
+            return render(
+                request,
+                'browser/index.html',
+                _search_error_context(request, '无法从输入中识别视频 ID, 请使用 BV 号或小电视视频链接.'),
+            )
+    if username:
+        return redirect('username', username=username)
+    if userid:
+        return redirect('userid', userid=userid)
+    if uuid:
+        return redirect('uuid', uuid=uuid)
 
-    def get_context_data(self, **kwargs: Dict[str, Any]) -> Dict[str, Any]:
-
-        context = super().get_context_data(**kwargs)
-
-        filter_args = {'user': self.uuid.user_id}
-        context['username'] = resolve_username(self.uuid.user_id)
-        context['vip'] = Vipuser.objects.filter(userid=self.uuid.user_id).exists()
-
-        context['uuid'] = self.uuid
-        context['submitted'] = SponsortimeTable.render_timesubmitted(self.uuid.timesubmitted)
-        context['starttime'] = SponsortimeTable.render_starttime(self.uuid.starttime)
-        context['endtime'] = SponsortimeTable.render_endtime(self.uuid.endtime)
-        context['length'] = datetime.timedelta(seconds=self.uuid.length())
-        context['actiontype'] = SponsortimeTable.render_actiontype(self.uuid.actiontype)
-        context['duration'] = datetime.timedelta(seconds=self.uuid.videoduration)
-        context['uuid_hidden'] = SponsortimeTable.render_hidden(self.uuid.hidden)
-        context['shadowhidden'] = SponsortimeTable.render_shadowhidden(self.uuid.shadowhidden)
-
-        class FakeRecord:
-            def __init__(self, locked, user_id):
-                self.locked = locked
-                self.user_id = user_id
-
-        context['votes'] = SponsortimeTable.render_votes(self.uuid.votes, FakeRecord(self.uuid.locked,
-                                                                                     self.uuid.user_id))
-        context['start'] = max(floor(self.uuid.starttime) - 2, 0)
-        context['end'] = ceil(self.uuid.endtime) + 4
-
-        populate_context_video_details(context, self.videoid)
-        populate_context(context, filter_args)
-
-        return context
-
-    table_class = VideoTable
-    template_name = 'browser/uuid.html'
-    filterset_class = VideoFilter
+    return render(request, 'browser/index.html', _search_error_context(request))
 
 
-def view_404(request, exception):
-    context = {'updated': updated()}
-    return render(request, 'browser/404.html', status=404, context=context)
+@require_GET
+def video_detail(request, videoid):
+    setup = _setup_redirect(request)
+    if setup is not None:
+        return setup
+
+    if not is_bvid(videoid):
+        raise Http404
+    filters = parse_search_filters(request.GET)
+    client = _api_client(request)
+    try:
+        page = fetch_segment_page(videoid, filters, client=client)
+        if not filters.has_active_filters():
+            total_submissions = page.total_count
+        else:
+            total_submissions = fetch_total_segment_count(videoid, client=client)
+        lock_groups = fetch_lock_groups(videoid, client=client)
+    except SponsorBlockApiError as exc:
+        return _error_response(request, exc)
+
+    context = {
+        'videoid': videoid,
+        'total_submissions': total_submissions,
+        'lockcategories_skip': lock_groups['skip'],
+        'lockcategories_mute': lock_groups['mute'],
+        'lockcategories_full': lock_groups['full'],
+    }
+    context.update(_table_context(filters, page))
+    return render(request, 'browser/video.html', context)
+
+
+@require_GET
+def uuid_detail(request, uuid):
+    setup = _setup_redirect(request)
+    if setup is not None:
+        return setup
+
+    filters = parse_search_filters(request.GET)
+    client = _api_client(request)
+    try:
+        segment = fetch_segment(uuid, client=client)
+    except SponsorBlockApiNotFound as exc:
+        raise Http404 from exc
+    except SponsorBlockApiError as exc:
+        return _error_response(request, exc)
+
+    try:
+        page = fetch_segment_page(segment.video_id, filters, client=client)
+        if not filters.has_active_filters():
+            total_submissions = page.total_count
+        else:
+            total_submissions = fetch_total_segment_count(segment.video_id, client=client)
+        lock_groups = fetch_lock_groups(segment.video_id, client=client)
+    except SponsorBlockApiError as exc:
+        return _error_response(request, exc)
+
+    submitter = None
+    try:
+        submitter = fetch_user(segment.user_id, client=client)
+    except SponsorBlockApiError as exc:
+        logger.warning('Could not load submitter %s for segment %s: %s', segment.user_id, segment.uuid, exc)
+    if submitter is not None:
+        segment.user_name = submitter.user_name if submitter.has_custom_username else None
+        segment.user_is_vip = submitter.vip
+
+    context = {
+        'segment': segment,
+        'videoid': segment.video_id,
+        'submitter': submitter,
+        'username': segment.user_name,
+        'vip': segment.user_is_vip,
+        'total_submissions': total_submissions,
+        'lockcategories_skip': lock_groups['skip'],
+        'lockcategories_mute': lock_groups['mute'],
+        'lockcategories_full': lock_groups['full'],
+    }
+    context.update(_table_context(filters, page))
+    return render(request, 'browser/uuid.html', context)
+
+
+@require_GET
+def userid_detail(request, userid):
+    setup = _setup_redirect(request)
+    if setup is not None:
+        return setup
+
+    client = _api_client(request)
+    try:
+        user = fetch_user(
+            userid,
+            include_stats=True,
+            include_last_segment=True,
+            client=client,
+        )
+    except SponsorBlockApiNotFound as exc:
+        raise Http404 from exc
+    except SponsorBlockApiError as exc:
+        return _error_response(request, exc)
+
+    return render(request, 'browser/userid.html', {'user': user})
+
+
+@require_GET
+def username_detail(request, username):
+    setup = _setup_redirect(request)
+    if setup is not None:
+        return setup
+
+    client = _api_client(request)
+    try:
+        matches = fetch_username_matches(username, client=client)
+    except SponsorBlockApiNotFound as exc:
+        raise Http404 from exc
+    except SponsorBlockApiError as exc:
+        return _error_response(request, exc)
+
+    if not matches:
+        raise Http404
+    context = {
+        'username': username,
+        'matches': matches,
+        'matches_count': len(matches),
+    }
+    return render(request, 'browser/username.html', context)
+
+
+def _settings_context(
+    request,
+    *,
+    input_value: str | None = None,
+    error: str = '',
+    saved_message: str = '',
+    next_value: str = '',
+) -> dict:
+    state = get_api_base_state(request)
+    context = {**state}
+    context.update({
+        'api_base_input': input_value if input_value is not None else state['api_base_url'],
+        'api_base_next': _safe_next_url(next_value),
+        'api_base_error': error or (
+            '保存的 API 地址无效, 请重新填写.'
+            if state['api_base_cookie_invalid'] else ''
+        ),
+        'api_base_saved_message': saved_message,
+    })
+    return context
+
+
+@require_http_methods(['GET', 'POST'])
+def api_settings(request):
+    """View and change this browser's API base URL (stored in a cookie)."""
+    if request.method == 'POST':
+        action = request.POST.get('action', 'save')
+        if action == 'reset':
+            next_url = _safe_next_url(request.POST.get('next'))
+            target = reverse('api_settings') + '?saved=reset'
+            if next_url:
+                target += '&' + urlencode({'next': next_url})
+            response = redirect(target)
+            response.delete_cookie(API_COOKIE_NAME, path='/')
+            return response
+
+        state = get_api_base_state(request)
+        next_url = _safe_next_url(request.POST.get('next'))
+        raw_value = request.POST.get('api_base', '')
+        if not state['api_base_custom_allowed']:
+            context = _settings_context(
+                request,
+                input_value=raw_value.strip(),
+                error='当前站点已禁用自定义 API 地址.',
+                next_value=next_url,
+            )
+            return render(request, 'browser/settings.html', context)
+
+        error = validate_api_base(raw_value)
+        if error:
+            context = _settings_context(
+                request,
+                input_value=raw_value.strip(),
+                error=error,
+                next_value=next_url,
+            )
+            return render(request, 'browser/settings.html', context)
+
+        base_url = normalize_api_base(raw_value)
+        response = redirect(next_url or (reverse('api_settings') + '?saved=1'))
+        if base_url == state['default_api_base_url']:
+            response.delete_cookie(API_COOKIE_NAME, path='/')
+        else:
+            response.set_cookie(
+                API_COOKIE_NAME,
+                base_url,
+                max_age=API_COOKIE_MAX_AGE,
+                path='/',
+                httponly=True,
+                samesite='Lax',
+                secure=request.is_secure(),
+            )
+        return response
+
+    state = get_api_base_state(request)
+    input_value = None
+    next_url = _safe_next_url(request.GET.get('next'))
+
+    saved = request.GET.get('saved', '')
+    saved_message = ''
+    if saved == '1':
+        saved_message = 'API 地址已保存.'
+    elif saved == 'reset':
+        saved_message = (
+            '已恢复为默认 API 地址.'
+            if state['default_api_base_url']
+            else '已清除当前 API 地址, 请重新填写.'
+        )
+    context = _settings_context(
+        request,
+        input_value=input_value,
+        saved_message=saved_message,
+        next_value=next_url,
+    )
+    return render(request, 'browser/settings.html', context)
+
+
+def view_404(request, exception=None):
+    context = {'message': NOT_FOUND_MESSAGE}
+    return render(request, 'browser/404.html', context, status=404)
+
+
+def view_500(request):
+    context = {
+        'message': '页面暂时无法处理该请求, 请稍后重试.',
+        'status_code': 500,
+    }
+    return render(request, 'browser/error.html', context, status=500)

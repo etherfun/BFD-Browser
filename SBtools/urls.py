@@ -18,6 +18,7 @@ Including another URLconf
 from django.urls import path, include
 
 handler404 = 'browser.views.view_404'
+handler500 = 'browser.views.view_500'
 
 urlpatterns = [
     #    path('admin/', admin.site.urls),

@@ -1,0 +1,189 @@
+{# SPDX-License-Identifier: AGPL-3.0-or-later #}
+{# Reusable segment list: filter form + table + pagination. All of it lives inside #tableContainer so sbtools.js can swap it. #}
+<div id="tableContainer">
+    <div class="page-section glass glow-border">
+        <div class="section-head">
+            <h2 class="section-title">条件筛选</h2>
+        </div>
+        {% if filter_error %}
+        <div class="alert alert-warning" role="alert">{{ filter_error }}</div>
+        {% endif %}
+        <form action="" method="get" id="filterForm" class="filter-form">
+            <div class="filter-grid">
+                <div class="filter-field">
+                    <label class="form-label" for="filter-minVotes">票数下限</label>
+                    <input type="number" step="1" name="minVotes" id="filter-minVotes" class="form-control"
+                        placeholder="默认 (-3)" title="留空时沿用远程 API 默认下限 -3"
+                        value="{{ filter_values.minVotes|default_if_none:'' }}">
+                </div>
+                <div class="filter-field">
+                    <label class="form-label" for="filter-maxVotes">票数上限</label>
+                    <input type="number" step="1" name="maxVotes" id="filter-maxVotes" class="form-control"
+                        placeholder="不限" value="{{ filter_values.maxVotes|default_if_none:'' }}">
+                </div>
+                <div class="filter-field">
+                    <label class="form-label" for="filter-minViews">观看下限</label>
+                    <input type="number" step="1" name="minViews" id="filter-minViews" class="form-control"
+                        placeholder="不限" value="{{ filter_values.minViews|default_if_none:'' }}">
+                </div>
+                <div class="filter-field">
+                    <label class="form-label" for="filter-maxViews">观看上限</label>
+                    <input type="number" step="1" name="maxViews" id="filter-maxViews" class="form-control"
+                        placeholder="不限" value="{{ filter_values.maxViews|default_if_none:'' }}">
+                </div>
+            </div>
+            <div class="filter-grid filter-grid--options">
+                <div class="filter-field filter-field--category">
+                    <div class="form-label" id="filter-category-label">类型 (可多选)</div>
+                    <div class="filter-option-grid" role="group" aria-labelledby="filter-category-label">
+                        {% for value, label in category_choices %}
+                        <label class="filter-option">
+                            <input type="checkbox" name="category" value="{{ value }}"{% if value in filter_values.category %} checked{% endif %}>
+                            <span>{{ label }}</span>
+                        </label>
+                        {% endfor %}
+                    </div>
+                </div>
+                <div class="filter-field filter-field--action">
+                    <div class="form-label" id="filter-actionType-label">操作类型 (可多选)</div>
+                    <div class="filter-option-grid" role="group" aria-labelledby="filter-actionType-label">
+                        {% for value, label in action_type_choices %}
+                        <label class="filter-option">
+                            <input type="checkbox" name="actionType" value="{{ value }}"{% if value in filter_values.actionType %} checked{% endif %}>
+                            <span>{{ label }}</span>
+                        </label>
+                        {% endfor %}
+                    </div>
+                </div>
+                <div class="filter-field">
+                    <label class="form-label" for="filter-locked">锁定</label>
+                    <select name="locked" id="filter-locked" class="form-select">
+                        <option value=""{% if not filter_values.locked %} selected{% endif %}>全部</option>
+                        <option value="true"{% if filter_values.locked == "true" %} selected{% endif %}>包含</option>
+                        <option value="false"{% if filter_values.locked == "false" %} selected{% endif %}>排除</option>
+                    </select>
+                </div>
+                <div class="filter-field">
+                    <label class="form-label" for="filter-hidden">隐藏</label>
+                    <select name="hidden" id="filter-hidden" class="form-select">
+                        <option value=""{% if not filter_values.hidden %} selected{% endif %}>全部</option>
+                        <option value="true"{% if filter_values.hidden == "true" %} selected{% endif %}>包含</option>
+                        <option value="false"{% if filter_values.hidden == "false" %} selected{% endif %}>排除</option>
+                    </select>
+                </div>
+                <div class="filter-field">
+                    <label class="form-label" for="filter-ignored">被忽略</label>
+                    <select name="ignored" id="filter-ignored" class="form-select">
+                        <option value=""{% if not filter_values.ignored %} selected{% endif %}>全部</option>
+                        <option value="true"{% if filter_values.ignored == "true" %} selected{% endif %}>包含</option>
+                        <option value="false"{% if filter_values.ignored == "false" %} selected{% endif %}>排除</option>
+                    </select>
+                </div>
+            </div>
+            <div class="filter-actions">
+                <button type="submit" class="btn btn-primary">筛选</button>
+                <button type="button" class="formreset btn btn-secondary">清除</button>
+            </div>
+        </form>
+    </div>
+
+    <div class="table-container">
+        <div class="table-responsive">
+            <table class="table table-hover modern-table align-middle">
+                <thead>
+                    <tr>
+                        <th scope="col">提交时间</th>
+                        <th scope="col">开始</th>
+                        <th scope="col">结束</th>
+                        <th scope="col">时长</th>
+                        <th scope="col">票数</th>
+                        <th scope="col">观看</th>
+                        <th scope="col">类型</th>
+                        <th scope="col">操作</th>
+                        <th scope="col">隐藏</th>
+                        <th scope="col">伪隐藏</th>
+                        <th scope="col">UUID</th>
+                        <th scope="col">用户名</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for segment in segments %}
+                    <tr>
+                        <td class="text-nowrap">{{ segment.submitted_display }}</td>
+                        <td class="text-nowrap">{{ segment.start_display }}</td>
+                        <td class="text-nowrap">{{ segment.end_display }}</td>
+                        <td class="text-nowrap">{{ segment.length_display }}</td>
+                        <td class="text-nowrap">
+                            {{ segment.votes }}
+                            {% if segment.locked %}<span title="该片段被 VIP 锁定">🔒</span>{% endif %}
+                            {% if segment.user_is_vip %}<span title="该用户为 VIP">👑</span>{% endif %}
+                        </td>
+                        <td class="text-nowrap">{{ segment.views }}</td>
+                        <td><span{% if segment.description %} title="{{ segment.description }}"{% endif %}>{{ segment.category_display }}</span></td>
+                        <td class="text-nowrap"><span{% if segment.action_type %} title="{{ segment.action_type }}"{% endif %}>{{ segment.action_icon }}</span></td>
+                        <td class="text-nowrap"><span{% if segment.hidden %} title="{% if segment.hidden == 2 %}该片段被自动审核机制隐藏{% else %}该片段因视频时长变化被隐藏{% endif %}"{% endif %}>{{ segment.hidden_display }}</span></td>
+                        <td class="text-nowrap"><span{% if segment.shadow_hidden %} title="该片段已被伪隐藏"{% endif %}>{{ segment.shadow_hidden_display }}</span></td>
+                        <td>
+                            {% if segment.uuid %}
+                            <div class="cell-grid">
+                                <textarea class="form-control uuid" name="UUID" readonly aria-label="片段 UUID">{{ segment.uuid }}</textarea>
+                                <div class="cell-actions">
+                                    <button type="button" class="clip" data-value="{{ segment.uuid }}" title="复制" aria-label="复制片段 UUID"><svg class="icon" aria-hidden="true"><use href="#i-copy"></use></svg></button>
+                                    <a href="{% url 'uuid' segment.uuid %}" class="cell-link" title="查看片段详情" aria-label="查看片段详情"><svg class="icon" aria-hidden="true"><use href="#i-external"></use></svg></a>
+                                </div>
+                            </div>
+                            {% else %}
+                            <span class="text-muted">—</span>
+                            {% endif %}
+                        </td>
+                        <td>
+                            {% if segment.user_name %}
+                            <div class="cell-grid">
+                                <textarea class="form-control" name="Username" readonly aria-label="用户名">{{ segment.user_name }}</textarea>
+                                <div class="cell-actions">
+                                    <button type="button" class="clip" data-value="{{ segment.user_name }}" title="复制" aria-label="复制用户名"><svg class="icon" aria-hidden="true"><use href="#i-copy"></use></svg></button>
+                                    <a href="{% url 'username' segment.user_name %}" class="cell-link" title="查看同名用户" aria-label="查看同名用户"><svg class="icon" aria-hidden="true"><use href="#i-external"></use></svg></a>
+                                </div>
+                            </div>
+                            {% else %}
+                            <span class="text-muted">—</span>
+                            {% endif %}
+                        </td>
+                    </tr>
+                    {% empty %}
+                    <tr>
+                        <td colspan="12" class="empty-state">没有符合条件的片段</td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    <div class="page-section glass glow-border table-pagination">
+        <div class="table-pagination-inner">
+            <div class="table-summary">第 {{ page_number }} / {{ total_pages }} 页 · 共 {{ segment_count }} 条结果</div>
+            {% if total_pages > 1 %}
+            <nav aria-label="片段列表分页">
+                <ul class="pagination mb-0">
+                    <li class="page-item{% if not page_has_previous %} disabled{% endif %}">
+                        {% if page_has_previous %}
+                        <a class="page-link" href="{{ page_previous_url }}" rel="prev">上一页</a>
+                        {% else %}
+                        <span class="page-link">上一页</span>
+                        {% endif %}
+                    </li>
+                    <li class="page-item disabled"><span class="page-link">{{ page_number }} / {{ total_pages }}</span></li>
+                    <li class="page-item{% if not page_has_next %} disabled{% endif %}">
+                        {% if page_has_next %}
+                        <a class="page-link" href="{{ page_next_url }}" rel="next">下一页</a>
+                        {% else %}
+                        <span class="page-link">下一页</span>
+                        {% endif %}
+                    </li>
+                </ul>
+            </nav>
+            {% endif %}
+        </div>
+    </div>
+</div>

@@ -13,25 +13,19 @@ ENV PYTHONUNBUFFERED=1 \
 
 WORKDIR /app
 
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    build-essential \
-    libpq-dev \
-    && rm -rf /var/lib/apt/lists/*
-
 COPY requirements.txt .
 RUN pip install --retries=10 -r requirements.txt
 
 COPY manage.py ./
 COPY docker-entrypoint.sh ./
-COPY analytics_store ./analytics_store
 COPY browser ./browser
 COPY SBtools ./SBtools
 RUN chmod +x docker-entrypoint.sh \
     && sed -i 's/\r$//' docker-entrypoint.sh
 
-# Bake static files into the image (placeholders only — not used at runtime)
+# Bake static files into the image. Only placeholders are needed here; the API
+# settings are read at runtime from the environment.
 RUN SECRET_KEY=docker-build-collectstatic-only \
-    DB_PASSWORD=docker-build-placeholder \
     STATIC_ROOT=/app/staticfiles \
     python manage.py collectstatic --noinput
 

@@ -1,290 +1,537 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-from unittest.mock import MagicMock, patch
+import inspect
+from unittest.mock import patch
 
-from django.db import OperationalError
+from django.core.cache import cache
 from django.test import SimpleTestCase, override_settings
 
 from . import stats_api
-from .categories import CATEGORY_STATS_FIELDS, STATS_CATEGORY_IDS
+from .api_client import (
+    SponsorBlockApiBadRequest,
+    SponsorBlockApiError,
+    SponsorBlockApiNotFound,
+    SponsorBlockApiUnavailable,
+)
+from .api_config import API_COOKIE_NAME
 
 
-TEST_CACHES = {'default': {'BACKEND': 'django.core.cache.backends.locmem.LocMemCache'}}
+TEST_CACHES = {"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}}
+DEFAULT_API_BASE = "https://api.example/api"
+CUSTOM_API_BASE = "https://custom.example/api"
+
+TOTAL_STATS = {
+    "totalSubmissions": 390_000,
+    "viewCount": 20_000_000,
+    "minutesSaved": 21_000_000.5,
+}
+TOTAL_STATS_WITH_USERS = {"userCount": 45_000, **TOTAL_STATS}
+TOP_USERS = {
+    "userNames": ["user-a", "user-b"],
+    "viewCounts": [10, 20],
+    "totalSubmissions": [2, 3],
+    "minutesSaved": [1.5, 2.5],
+}
+TOP_CATEGORY_USERS = {
+    "userNames": ["sponsor-user"],
+    "viewCounts": [5],
+    "totalSubmissions": [1],
+    "minutesSaved": [2.0],
+}
+DAYS_SAVED = {"daysSaved": "1.13"}
+
+ENDPOINTS = (
+    ("/api/getTotalStats", "get_total_stats"),
+    ("/api/getTopUsers?sortType=2", "get_top_users"),
+    ("/api/getTopCategoryUsers?sortType=2&category=sponsor", "get_top_category_users"),
+    ("/api/getDaysSavedFormatted", "get_days_saved_formatted"),
+)
 
 
-@override_settings(CACHES=TEST_CACHES)
-class StatsCompatibilityApiTests(SimpleTestCase):
+@override_settings(
+    CACHES=TEST_CACHES,
+    # Disable the cache middleware so cache assertions exercise the proxy's own cache.
+    MIDDLEWARE=[],
+    BSB_STATS_CACHE_SECONDS=300,
+    BSB_API_BASE_URL=DEFAULT_API_BASE,
+)
+class StatsProxyApiTests(SimpleTestCase):
     def setUp(self):
-        stats_api.cache.clear()
+        cache.clear()
 
-    @patch('browser.stats_api._get_audience_counts', return_value=(103_000, 104_000))
-    @patch('browser.stats_api._cached_database_result')
-    def test_namespaced_routes_match_legacy_routes(self, cached_result, _audience):
+    @staticmethod
+    def _mock_client(client_factory, method, *, result=None, error=None):
+        client = client_factory.return_value
+        remote = getattr(client, method)
+        remote.return_value = result
+        remote.side_effect = error
+        return client
+
+    @patch("browser.stats_api._client")
+    def test_namespaced_and_legacy_routes_call_the_same_remote_endpoint_and_share_cache(self, client_factory):
         cases = [
-            ('/stats/api/total', '/api/getTotalStats', '?countContributingUsers=true',
-             {'userCount': 3, 'viewCount': 4, 'totalSubmissions': 5, 'minutesSaved': 6}),
-            ('/stats/api/top-users', '/api/getTopUsers', '?sortType=2&categoryStats=true',
-             {'userNames': ['user'], 'categoryStats': [[1]]}),
-            ('/stats/api/top-category-users', '/api/getTopCategoryUsers', '?sortType=2&category=sponsor',
-             {'userNames': ['user']}),
-            ('/stats/api/days-saved', '/api/getDaysSavedFormatted', '', {'daysSaved': '1.13'}),
+            (
+                "/stats/api/total",
+                "/api/getTotalStats",
+                "?countContributingUsers=true",
+                "get_total_stats",
+                {"count_contributing_users": True},
+                TOTAL_STATS_WITH_USERS,
+            ),
+            (
+                "/stats/api/top-users",
+                "/api/getTopUsers",
+                "?sortType=2&categoryStats=true",
+                "get_top_users",
+                {"sort_type": 2},
+                TOP_USERS,
+            ),
+            (
+                "/stats/api/top-category-users",
+                "/api/getTopCategoryUsers",
+                "?sortType=2&category=sponsor",
+                "get_top_category_users",
+                {"sort_type": 2, "category": "sponsor"},
+                TOP_CATEGORY_USERS,
+            ),
+            (
+                "/stats/api/days-saved",
+                "/api/getDaysSavedFormatted",
+                "",
+                "get_days_saved_formatted",
+                {},
+                DAYS_SAVED,
+            ),
         ]
-        for canonical, legacy, query, data in cases:
+        for canonical, legacy, query, method, expected_kwargs, payload in cases:
             with self.subTest(path=canonical):
-                cached_result.return_value = data
-                new_response = self.client.get(canonical + query)
-                new_call = cached_result.call_args
-                old_response = self.client.get(legacy + query)
-                self.assertEqual(new_response.status_code, 200)
-                self.assertEqual(new_response.json(), old_response.json())
-                self.assertEqual(new_call.args[0], cached_result.call_args.args[0])
-                self.assertEqual(new_call.args[2:], cached_result.call_args.args[2:])
+                cache.clear()
+                client_factory.reset_mock()
+                client = self._mock_client(client_factory, method, result=payload)
+                legacy_response = self.client.get(legacy + query)
+                canonical_response = self.client.get(canonical + query)
+                self.assertEqual(legacy_response.status_code, 200)
+                self.assertEqual(canonical_response.status_code, 200)
+                self.assertEqual(legacy_response.json(), payload)
+                self.assertEqual(canonical_response.json(), payload)
+                self.assertTrue(legacy_response["Content-Type"].startswith("application/json"))
+                getattr(client, method).assert_called_once_with(**expected_kwargs)
 
-    def test_namespaced_leaderboards_preserve_validation(self):
-        for path in ('/stats/api/top-users', '/stats/api/top-category-users?sortType=2&category=unknown'):
-            with self.subTest(path=path):
-                self.assertEqual(self.client.get(path).status_code, 400)
+    @patch("browser.stats_api._client")
+    def test_json_responses_keep_utf8_user_names(self, client_factory):
+        payload = {**TOP_USERS, "userNames": ["小电视用户"]}
+        self._mock_client(client_factory, "get_top_users", result=payload)
 
-    @patch('browser.stats_api._source_version', return_value='days-version')
-    @patch('browser.stats_api.connection')
-    def test_days_saved_preserves_legacy_filter_and_caches_result(self, connection, _version):
-        cursor = connection.cursor.return_value.__enter__.return_value
-        cursor.fetchone.return_value = (1.23456789,)
-        for _ in range(2):
-            response = self.client.get('/api/getDaysSavedFormatted')
-            self.assertEqual(response.status_code, 200)
-            self.assertEqual(response.json(), {'daysSaved': '1.23'})
-        cursor.execute.assert_called_once()
-        sql = cursor.execute.call_args.args[0]
-        self.assertIn('"shadowHidden" != 1', sql)
-        self.assertNotIn('votes', sql)
-
-    @patch('browser.stats_api.connection')
-    def test_days_saved_empty_result_is_legacy_zero_string(self, connection):
-        connection.cursor.return_value.__enter__.return_value.fetchone.return_value = (None,)
-        self.assertEqual(stats_api._fetch_days_saved_formatted(), {'daysSaved': '0'})
-
-    @patch('browser.stats_api.connection')
-    def test_days_saved_rounds_half_values_like_javascript(self, connection):
-        connection.cursor.return_value.__enter__.return_value.fetchone.return_value = (1.125,)
-        self.assertEqual(stats_api._fetch_days_saved_formatted(), {'daysSaved': '1.13'})
-
-    @patch('browser.stats_api._source_version', return_value='next-version')
-    @patch('browser.stats_api._fetch_days_saved_formatted', side_effect=OperationalError('cutover'))
-    def test_days_saved_serves_previous_snapshot_during_cutover(self, _fetch, _version):
-        stats_api.cache.set('stats-api:days-saved:latest:', {'daysSaved': '42.00'}, timeout=None)
-        response = self.client.get('/api/getDaysSavedFormatted')
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json(), {'daysSaved': '42.00'})
-
-    @patch('browser.stats_api._get_audience_counts', return_value=(103_000, 104_000))
-    @patch('browser.stats_api._cached_database_result')
-    def test_total_stats_keeps_legacy_response_shape(self, cached_result, _audience_counts):
-        cached_result.return_value = {
-            'userCount': 45_000,
-            'viewCount': 20_000_000,
-            'totalSubmissions': 390_000,
-            'minutesSaved': 21_000_000,
-        }
-
-        response = self.client.get('/api/getTotalStats?countContributingUsers=true')
+        response = self.client.get("/api/getTopUsers?sortType=2")
 
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json(), {
-            'userCount': 45_000,
-            'activeUsers': 103_000,
-            'apiUsers': 104_000,
-            'viewCount': 20_000_000,
-            'totalSubmissions': 390_000,
-            'minutesSaved': 21_000_000,
-        })
+        self.assertEqual(response.json(), payload)
+        self.assertIn("小电视用户".encode("utf-8"), response.content)
+        self.assertNotIn(b"\\u5c0f", response.content)
 
-    @patch('browser.stats_api._cached_database_result')
-    def test_top_users_accepts_legacy_parse_int_input(self, cached_result):
-        cached_result.return_value = {
-            'userNames': ['user'],
-            'viewCounts': [2],
-            'totalSubmissions': [1],
-            'minutesSaved': [3],
-            'votes': [4],
-            'portVideo': [0],
-        }
+    @patch("browser.stats_api._client")
+    def test_top_users_ignores_category_stats_and_returns_remote_shape(self, client_factory):
+        client = self._mock_client(client_factory, "get_top_users", result=TOP_USERS)
 
-        response = self.client.get('/api/getTopUsers?sortType=2legacy')
+        for query in ("?sortType=2&categoryStats=true", "?sortType=2", "?sortType=2&categoryStats=false"):
+            with self.subTest(query=query):
+                response = self.client.get("/api/getTopUsers" + query)
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.json(), TOP_USERS)
+                self.assertNotIn("votes", response.json())
+                self.assertNotIn("portVideo", response.json())
+                self.assertNotIn("categoryStats", response.json())
+
+        client.get_top_users.assert_called_once_with(sort_type=2)
+
+    @patch("browser.stats_api._client")
+    def test_sort_type_accepts_javascript_integer_prefixes_in_range(self, client_factory):
+        cases = [
+            ("0", 0),
+            ("1", 1),
+            ("2", 2),
+            ("3", 3),
+            ("4", 4),
+            ("2legacy", 2),
+            (" 3", 3),
+            ("+2", 2),
+            ("2.9", 2),
+        ]
+        for raw, expected in cases:
+            with self.subTest(raw=raw):
+                cache.clear()
+                client_factory.reset_mock()
+                client = self._mock_client(client_factory, "get_top_users", result=TOP_USERS)
+                response = self.client.get("/api/getTopUsers", {"sortType": raw})
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.json(), TOP_USERS)
+                client.get_top_users.assert_called_once_with(sort_type=expected)
+
+    @patch("browser.stats_api._client")
+    def test_sort_type_rejects_missing_and_out_of_range_values(self, client_factory):
+        cases = (
+            {},
+            {"sortType": ""},
+            {"sortType": "legacy"},
+            {"sortType": "-1"},
+            {"sortType": "5"},
+            {"sortType": "10"},
+            {"sortType": "abc2"},
+            {"sortType": "  "},
+        )
+        for params in cases:
+            with self.subTest(params=params):
+                response = self.client.get("/api/getTopUsers", params)
+                self.assertEqual(response.status_code, 400)
+                self.assertEqual(response.content, b"Bad Request")
+                self.assertTrue(response["Content-Type"].startswith("text/plain"))
+        client_factory.assert_not_called()
+
+    @patch("browser.stats_api._client")
+    def test_category_leaderboard_accepts_known_categories(self, client_factory):
+        for category in ("sponsor", "jumpscare", "aigc", "music_offtopic", "poi_highlight"):
+            with self.subTest(category=category):
+                cache.clear()
+                client_factory.reset_mock()
+                client = self._mock_client(client_factory, "get_top_category_users", result=TOP_CATEGORY_USERS)
+                response = self.client.get(
+                    "/api/getTopCategoryUsers", {"sortType": "2", "category": category}
+                )
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.json(), TOP_CATEGORY_USERS)
+                client.get_top_category_users.assert_called_once_with(sort_type=2, category=category)
+
+    @patch("browser.stats_api._client")
+    def test_category_leaderboard_rejects_missing_and_unknown_categories(self, client_factory):
+        cases = (
+            {"sortType": "2"},
+            {"sortType": "2", "category": ""},
+            {"sortType": "2", "category": "unknown"},
+            {"sortType": "2", "category": "chapter"},
+            {"sortType": "2", "category": "SPONSOR"},
+            {"sortType": "2", "category": "sponsor "},
+            {"sortType": "9", "category": "sponsor"},
+            {"sortType": "legacy", "category": "sponsor"},
+            {"category": "sponsor"},
+        )
+        for params in cases:
+            with self.subTest(params=params):
+                response = self.client.get("/api/getTopCategoryUsers", params)
+                self.assertEqual(response.status_code, 400)
+                self.assertEqual(response.content, b"Bad Request")
+                self.assertTrue(response["Content-Type"].startswith("text/plain"))
+        client_factory.assert_not_called()
+
+    @patch("browser.stats_api._client")
+    def test_total_stats_forwards_count_contributing_users_flag(self, client_factory):
+        cases = [
+            ({"countContributingUsers": "true"}, True),
+            ({"countContributingUsers": "false"}, False),
+            ({"countContributingUsers": "True"}, False),
+            ({"countContributingUsers": "1"}, False),
+            ({}, False),
+        ]
+        for params, expected in cases:
+            with self.subTest(params=params):
+                cache.clear()
+                client_factory.reset_mock()
+                client = self._mock_client(client_factory, "get_total_stats", result=TOTAL_STATS)
+                response = self.client.get("/api/getTotalStats", params)
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.json(), TOTAL_STATS)
+                client.get_total_stats.assert_called_once_with(count_contributing_users=expected)
+
+    @patch("browser.stats_api._client")
+    def test_successful_response_is_cached(self, client_factory):
+        client = self._mock_client(client_factory, "get_days_saved_formatted", result=DAYS_SAVED)
+
+        first = self.client.get("/api/getDaysSavedFormatted")
+        second = self.client.get("/stats/api/days-saved")
+
+        self.assertEqual(first.status_code, 200)
+        self.assertEqual(second.status_code, 200)
+        self.assertEqual(second.json(), DAYS_SAVED)
+        client.get_days_saved_formatted.assert_called_once_with()
+
+    @patch("browser.stats_api._client")
+    def test_seeded_cache_entry_skips_remote_call(self, client_factory):
+        cache.set(stats_api._cache_key("days-saved", DEFAULT_API_BASE), DAYS_SAVED, timeout=300)
+
+        response = self.client.get("/api/getDaysSavedFormatted")
 
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json(), cached_result.return_value)
+        self.assertEqual(response.json(), DAYS_SAVED)
+        client_factory.assert_not_called()
 
-    def test_top_users_rejects_missing_sort_type(self):
-        response = self.client.get('/api/getTopUsers')
+    @patch("browser.stats_api._client")
+    def test_equivalent_params_share_cache_entry(self, client_factory):
+        client = self._mock_client(client_factory, "get_top_users", result=TOP_USERS)
 
-        self.assertEqual(response.status_code, 400)
+        self.client.get("/api/getTopUsers?sortType=2legacy&categoryStats=true")
+        self.client.get("/api/getTopUsers?sortType=2")
+        self.client.get("/api/getTopUsers?sortType=%2B2")
 
-    @patch('browser.stats_api._cached_database_result')
-    def test_top_category_users_accepts_supported_category(self, cached_result):
-        cached_result.return_value = {
-            'userNames': [],
-            'viewCounts': [],
-            'totalSubmissions': [],
-            'votes': [],
-            'portVideo': [],
-            'minutesSaved': [],
-        }
+        client.get_top_users.assert_called_once_with(sort_type=2)
 
-        response = self.client.get('/api/getTopCategoryUsers?sortType=2&category=sponsor')
+    @patch("browser.stats_api._client")
+    def test_distinct_params_use_separate_cache_entries(self, client_factory):
+        client = client_factory.return_value
+        client.get_top_users.return_value = TOP_USERS
+        client.get_top_category_users.return_value = TOP_CATEGORY_USERS
+        client.get_total_stats.side_effect = [TOTAL_STATS, TOTAL_STATS_WITH_USERS]
+
+        self.client.get("/api/getTopUsers?sortType=0")
+        self.client.get("/api/getTopUsers?sortType=1")
+        self.client.get("/api/getTopCategoryUsers?sortType=0&category=sponsor")
+        self.client.get("/api/getTopCategoryUsers?sortType=0&category=jumpscare")
+        self.client.get("/api/getTotalStats")
+        self.client.get("/api/getTotalStats?countContributingUsers=true")
+
+        self.assertEqual(client.get_top_users.call_count, 2)
+        self.assertEqual(client.get_top_category_users.call_count, 2)
+        self.assertEqual(client.get_total_stats.call_count, 2)
+
+    @override_settings(BSB_STATS_CACHE_SECONDS=123)
+    @patch("browser.stats_api.cache")
+    @patch("browser.stats_api._client")
+    def test_cache_ttl_comes_from_settings(self, client_factory, cache_mock):
+        cache_mock.get.return_value = None
+        client_factory.return_value.get_total_stats.return_value = TOTAL_STATS
+
+        response = self.client.get("/api/getTotalStats")
 
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json(), cached_result.return_value)
-
-    def test_top_category_users_rejects_unknown_category(self):
-        response = self.client.get('/api/getTopCategoryUsers?sortType=2&category=unknown')
-
-        self.assertEqual(response.status_code, 400)
-
-    @patch('browser.stats_api.Config.objects')
-    def test_source_version_is_read_from_persistent_cache(self, config_objects):
-        config_objects.filter.return_value.values_list.return_value.first.return_value = 'version-1'
-
-        self.assertEqual(stats_api._source_version(), 'version-1')
-        self.assertEqual(stats_api._source_version(), 'version-1')
-
-        self.assertEqual(config_objects.filter.call_count, 1)
-
-    @patch('browser.stats_api._source_version', return_value='version-2')
-    def test_database_cache_falls_back_to_latest_success_during_cutover(self, _source_version):
-        stats_api.cache.set('stats-api:top-users:latest:totalSubmissions:false', {'stale': True}, timeout=None)
-
-        result = stats_api._cached_database_result(
-            'top-users',
-            MagicMock(side_effect=OperationalError('database is not accepting connections')),
-            'totalSubmissions',
-            'false',
+        cache_mock.set.assert_called_once_with(
+            stats_api._cache_key("total", DEFAULT_API_BASE, countContributingUsers=False),
+            TOTAL_STATS,
+            timeout=123,
         )
 
-        self.assertEqual(result, {'stale': True})
+    @patch("browser.stats_api._client")
+    def test_cookie_selects_client_base(self, client_factory):
+        client = self._mock_client(client_factory, "get_days_saved_formatted", result=DAYS_SAVED)
+        custom_cookie = f"{API_COOKIE_NAME}={CUSTOM_API_BASE}"
 
-    @patch('browser.stats_api._source_version', return_value='version-2')
-    def test_existing_versioned_cache_populates_latest_success(self, _source_version):
-        stats_api.cache.set('stats-api:top-users:version-2:totalSubmissions:false', {'cached': True})
-
-        result = stats_api._cached_database_result(
-            'top-users',
-            MagicMock(side_effect=AssertionError('loader should not run')),
-            'totalSubmissions',
-            'false',
+        default_response = self.client.get("/api/getDaysSavedFormatted")
+        custom_response = self.client.get(
+            "/api/getDaysSavedFormatted",
+            HTTP_COOKIE=custom_cookie,
         )
 
-        self.assertEqual(result, {'cached': True})
+        self.assertEqual(default_response.status_code, 200)
+        self.assertEqual(custom_response.status_code, 200)
+        self.assertEqual(default_response.json(), DAYS_SAVED)
+        self.assertEqual(custom_response.json(), DAYS_SAVED)
         self.assertEqual(
-            stats_api.cache.get('stats-api:top-users:latest:totalSubmissions:false'),
-            {'cached': True},
+            [invocation.args for invocation in client_factory.call_args_list],
+            [(DEFAULT_API_BASE,), (CUSTOM_API_BASE,)],
         )
+        self.assertEqual(client.get_days_saved_formatted.call_count, 2)
 
-    @patch('browser.stats_api._fetch_top_users', return_value={'top': True})
-    @patch('browser.stats_api._fetch_total_stats', return_value={'total': True})
-    @patch('browser.stats_api._fetch_days_saved_formatted', return_value={'daysSaved': '1.23'})
-    def test_refresh_compatibility_cache_warms_default_statistics(self, fetch_days, fetch_total, fetch_top):
-        stats_api.refresh_compatibility_cache('version-3')
-        fetch_days.assert_called_once_with()
+    @patch("browser.stats_api.SponsorBlockApiClient")
+    def test_cookie_base_reaches_the_client_constructor(self, client_class):
+        client_class.return_value.get_days_saved_formatted.return_value = DAYS_SAVED
 
-
-        self.assertEqual(stats_api.cache.get(stats_api.SOURCE_VERSION_CACHE_KEY), 'version-3')
-        self.assertEqual(fetch_total.call_count, 2)
-        self.assertEqual(fetch_top.call_count, len(stats_api.SORT_TYPE_MAP) * 2)
-
-    @patch('browser.stats_api.read_statistics', return_value={
-        'schemaVersion': 1,
-        'summary': {'dau': 10, 'mau30': 20, 'skipCount': 30},
-        'activity': [],
-        'skipSnapshots': [],
-    })
-    def test_stats_overview_uses_new_namespace(self, _read_statistics):
-        response = self.client.get('/stats/api/overview')
+        response = self.client.get(
+            "/api/getDaysSavedFormatted",
+            # A bare origin is normalized to its /api base by api_config.
+            HTTP_COOKIE=f"{API_COOKIE_NAME}=https://custom.example",
+        )
 
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json()['summary']['mau30'], 20)
-        self.assertEqual(response['Cache-Control'], 'public, max-age=300, stale-while-revalidate=60')
-        self.assertTrue(response['ETag'].startswith('"stats-'))
+        self.assertEqual(response.json(), DAYS_SAVED)
+        client_class.assert_called_once_with(base_url=CUSTOM_API_BASE)
+        client_class.return_value.get_days_saved_formatted.assert_called_once_with()
 
-    @patch('browser.stats_api.read_statistics', return_value={
-        'schemaVersion': 1,
-        'sourceUpdatedAt': '2026-08-23T06:00:04Z',
-        'summary': {},
-        'activity': [],
-        'skipSnapshots': [],
-    })
-    def test_stats_overview_supports_conditional_requests(self, _read_statistics):
-        response = self.client.get(
-            '/stats/api/overview',
-            HTTP_IF_NONE_MATCH='"stats-2026-08-23T06:00:04Z"',
+    @patch("browser.stats_api._client")
+    def test_cache_entries_are_isolated_per_api_base(self, client_factory):
+        custom_cookie = f"{API_COOKIE_NAME}={CUSTOM_API_BASE}"
+        client = self._mock_client(client_factory, "get_days_saved_formatted")
+        client.get_days_saved_formatted.side_effect = [
+            {"daysSaved": "1.00"},
+            {"daysSaved": "2.00"},
+        ]
+
+        default_first = self.client.get("/api/getDaysSavedFormatted")
+        custom_first = self.client.get(
+            "/api/getDaysSavedFormatted", HTTP_COOKIE=custom_cookie
+        )
+        default_second = self.client.get("/api/getDaysSavedFormatted")
+        custom_second = self.client.get(
+            "/api/getDaysSavedFormatted", HTTP_COOKIE=custom_cookie
         )
 
-        self.assertEqual(response.status_code, 304)
+        self.assertEqual(default_first.status_code, 200)
+        self.assertEqual(custom_first.status_code, 200)
+        self.assertEqual(default_first.json(), {"daysSaved": "1.00"})
+        self.assertEqual(custom_first.json(), {"daysSaved": "2.00"})
+        self.assertEqual(default_second.json(), {"daysSaved": "1.00"})
+        self.assertEqual(custom_second.json(), {"daysSaved": "2.00"})
+        self.assertEqual(
+            [invocation.args for invocation in client_factory.call_args_list],
+            [(DEFAULT_API_BASE,), (CUSTOM_API_BASE,)],
+        )
+        self.assertEqual(client.get_days_saved_formatted.call_count, 2)
 
-    @patch('browser.stats_api.read_statistics', return_value=None)
-    def test_stats_overview_returns_503_before_first_refresh(self, _read_statistics):
-        response = self.client.get('/stats/api/overview')
+    @patch("browser.stats_api._client")
+    def test_equivalent_cookie_bases_share_cache_entry(self, client_factory):
+        client = self._mock_client(client_factory, "get_days_saved_formatted", result=DAYS_SAVED)
+
+        first = self.client.get(
+            "/api/getDaysSavedFormatted",
+            HTTP_COOKIE=f"{API_COOKIE_NAME}=https://custom.example",
+        )
+        second = self.client.get(
+            "/api/getDaysSavedFormatted",
+            HTTP_COOKIE=f"{API_COOKIE_NAME}=https://custom.example/",
+        )
+
+        self.assertEqual(first.status_code, 200)
+        self.assertEqual(second.status_code, 200)
+        self.assertEqual(second.json(), DAYS_SAVED)
+        self.assertEqual(
+            [invocation.args for invocation in client_factory.call_args_list],
+            [(CUSTOM_API_BASE,)],
+        )
+        client.get_days_saved_formatted.assert_called_once_with()
+
+    @patch("browser.stats_api._client")
+    def test_invalid_cookie_falls_back_to_default_base(self, client_factory):
+        client = self._mock_client(client_factory, "get_days_saved_formatted", result=DAYS_SAVED)
+
+        invalid = self.client.get(
+            "/api/getDaysSavedFormatted",
+            HTTP_COOKIE=f"{API_COOKIE_NAME}=not-a-valid-url",
+        )
+        plain = self.client.get("/api/getDaysSavedFormatted")
+
+        self.assertEqual(invalid.status_code, 200)
+        self.assertEqual(plain.status_code, 200)
+        self.assertEqual(plain.json(), DAYS_SAVED)
+        self.assertEqual(
+            [invocation.args for invocation in client_factory.call_args_list],
+            [(DEFAULT_API_BASE,)],
+        )
+        client.get_days_saved_formatted.assert_called_once_with()
+
+    @patch("browser.stats_api._client")
+    def test_failed_remote_calls_are_not_cached(self, client_factory):
+        cases = [
+            ("/api/getTotalStats", "get_total_stats", SponsorBlockApiUnavailable("down"), 503),
+            ("/api/getTopUsers?sortType=2", "get_top_users", SponsorBlockApiNotFound("gone"), 404),
+            (
+                "/api/getTopCategoryUsers?sortType=2&category=sponsor",
+                "get_top_category_users",
+                SponsorBlockApiBadRequest("bad"),
+                400,
+            ),
+            ("/api/getDaysSavedFormatted", "get_days_saved_formatted", SponsorBlockApiUnavailable("timeout"), 503),
+        ]
+        for path, method, error, expected_status in cases:
+            with self.subTest(path=path):
+                cache.clear()
+                client_factory.reset_mock()
+                client = self._mock_client(client_factory, method)
+                remote = getattr(client, method)
+                remote.side_effect = [error, {"recovered": True}]
+                failed = self.client.get(path)
+                recovered = self.client.get(path)
+                self.assertEqual(failed.status_code, expected_status)
+                self.assertEqual(recovered.status_code, 200)
+                self.assertEqual(recovered.json(), {"recovered": True})
+                self.assertEqual(remote.call_count, 2)
+
+    @patch("browser.stats_api._client")
+    def test_remote_errors_map_to_legacy_statuses_for_every_endpoint(self, client_factory):
+        error_cases = [
+            (SponsorBlockApiNotFound("segment not found"), 404, "Not Found"),
+            (SponsorBlockApiBadRequest("invalid videoID"), 400, "invalid videoID"),
+            (SponsorBlockApiUnavailable("upstream timeout"), 503, "upstream timeout"),
+        ]
+        for path, method in ENDPOINTS:
+            for error, expected_status, expected_message in error_cases:
+                with self.subTest(path=path, status=expected_status):
+                    cache.clear()
+                    client_factory.reset_mock()
+                    self._mock_client(client_factory, method, error=error)
+                    response = self.client.get(path)
+                    self.assertEqual(response.status_code, expected_status)
+                    self.assertEqual(response.json(), {"error": expected_message})
+                    self.assertTrue(response["Content-Type"].startswith("application/json"))
+
+    @patch("browser.stats_api._client")
+    def test_unexpected_client_error_falls_back_to_503(self, client_factory):
+        self._mock_client(client_factory, "get_total_stats", error=SponsorBlockApiError("unexpected"))
+
+        response = self.client.get("/api/getTotalStats")
 
         self.assertEqual(response.status_code, 503)
+        self.assertEqual(response.json(), {"error": "unexpected"})
+
+    def test_client_helper_builds_client(self):
+        with patch("browser.stats_api.SponsorBlockApiClient") as client_class:
+            self.assertIs(stats_api._client(), client_class.return_value)
+            client_class.assert_called_once_with(base_url=None)
+
+    def test_client_helper_passes_explicit_base_url(self):
+        with patch("browser.stats_api.SponsorBlockApiClient") as client_class:
+            self.assertIs(stats_api._client(CUSTOM_API_BASE), client_class.return_value)
+            client_class.assert_called_once_with(base_url=CUSTOM_API_BASE)
+
+    def test_overview_route_is_removed(self):
+        response = self.client.get("/stats/api/overview")
+
+        self.assertEqual(response.status_code, 404)
+
+    def test_module_has_no_database_or_analytics_dependencies(self):
+        source = inspect.getsource(stats_api)
+
+        for forbidden in ("django.db", "from .models", "from .analytics", "read_statistics", "connection", "urllib"):
+            with self.subTest(forbidden=forbidden):
+                self.assertNotIn(forbidden, source)
+        self.assertFalse(hasattr(stats_api, "get_stats_overview"))
 
 
-class StatsQueryMappingTests(SimpleTestCase):
-    @patch('browser.stats_api.connection')
-    def test_total_stats_maps_optional_user_count(self, database_connection):
-        cursor = MagicMock()
-        database_connection.cursor.return_value.__enter__.return_value = cursor
-        cursor.fetchone.return_value = (45_000, 390_000, 20_000_000, 21_000_000.5)
+class CacheKeyTests(SimpleTestCase):
+    def test_cache_key_includes_base_url(self):
+        key = stats_api._cache_key("days-saved", DEFAULT_API_BASE)
 
-        result = stats_api._fetch_total_stats(count_contributing_users=True)
+        self.assertIn(DEFAULT_API_BASE, key)
+        self.assertNotEqual(key, stats_api._cache_key("days-saved", CUSTOM_API_BASE))
 
-        self.assertEqual(result, {
-            'userCount': 45_000,
-            'totalSubmissions': 390_000,
-            'viewCount': 20_000_000,
-            'minutesSaved': 21_000_001,
-        })
+    def test_cache_key_includes_base_url_and_normalised_params(self):
+        key = stats_api._cache_key("total", DEFAULT_API_BASE, countContributingUsers=False)
 
-    @patch('browser.stats_api.connection')
-    def test_top_users_only_includes_category_stats_when_requested(self, database_connection):
-        cursor = MagicMock()
-        database_connection.cursor.return_value.__enter__.return_value = cursor
-        cursor.fetchall.return_value = [('user', 2, 1, 3.5, 4, 0)]
+        self.assertIn("countContributingUsers=false", key)
+        self.assertNotEqual(
+            key,
+            stats_api._cache_key("total", CUSTOM_API_BASE, countContributingUsers=False),
+        )
+        self.assertNotEqual(
+            key,
+            stats_api._cache_key("total", DEFAULT_API_BASE, countContributingUsers=True),
+        )
+        self.assertNotEqual(
+            key,
+            stats_api._cache_key("top-users", DEFAULT_API_BASE, sortType=0),
+        )
 
-        without_categories = stats_api._fetch_top_users('totalSubmissions', False)
 
-        self.assertNotIn('categoryStats', without_categories)
-        self.assertEqual(without_categories['userNames'], ['user'])
-
-        cursor.fetchall.return_value = [('user', 2, 1, 3.5, 4, 0, *range(len(CATEGORY_STATS_FIELDS)))]
-        with_categories = stats_api._fetch_top_users('totalSubmissions', True)
-
-        self.assertEqual(with_categories['categoryStats'], [list(range(len(CATEGORY_STATS_FIELDS)))])
-
-    @patch('browser.stats_api.connection')
-    def test_padding_is_included_in_category_total(self, database_connection):
-        cursor = database_connection.cursor.return_value.__enter__.return_value
-        counts = [618, 267, 225, 240, 50, 20, 133, 20, 10, 10, 167, 0]
-        cursor.fetchall.return_value = [('user', 264624, 1760, 3.5, 166, 13, *counts)]
-
-        result = stats_api._fetch_top_users('totalSubmissions', True)
-
-        self.assertIn('"categorySumPadding"', cursor.execute.call_args.args[0])
-        self.assertEqual(result['categoryStats'][0][result['categoryIds'].index('padding')], 167)
-        self.assertEqual(sum(result['categoryStats'][0]), result['totalSubmissions'][0])
-
-    @patch('browser.stats_api.connection')
-    def test_jumpscares_are_included_with_explicit_category_ids(self, database_connection):
-        cursor = database_connection.cursor.return_value.__enter__.return_value
-        counts = [0] * len(CATEGORY_STATS_FIELDS)
-        counts[STATS_CATEGORY_IDS.index('jumpscare')] = 37
-        cursor.fetchall.return_value = [('user', 2, 37, 3.5, 4, 0, *counts)]
-
-        result = stats_api._fetch_top_users('totalSubmissions', True)
-
-        self.assertIn('"categorySumJumpscare"', cursor.execute.call_args.args[0])
-        self.assertEqual(result['categoryIds'][-1], 'jumpscare')
-        self.assertEqual(result['categoryStats'][0][-1], 37)
-        self.assertEqual(sum(result['categoryStats'][0]), result['totalSubmissions'][0])
-
-    @patch('browser.stats_api._http_get_text', return_value='<title>users: 12.3k</title>')
-    def test_chrome_user_count_supports_decimal_shield_values(self, _get_text):
-        self.assertEqual(stats_api._fetch_chrome_users(), 12_300)
+class SortTypeParsingTests(SimpleTestCase):
+    def test_parse_javascript_integer(self):
+        cases = [
+            (None, None),
+            ("", None),
+            ("  ", None),
+            ("abc", None),
+            ("0", 0),
+            ("4", 4),
+            (" 42", 42),
+            ("-3", -3),
+            ("+4", 4),
+            ("2legacy", 2),
+            ("2.9", 2),
+            ("1e3", 1),
+        ]
+        for value, expected in cases:
+            with self.subTest(value=value):
+                self.assertEqual(stats_api._parse_javascript_integer(value), expected)

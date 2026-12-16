@@ -1,0 +1,492 @@
+{# SPDX-License-Identifier: AGPL-3.0-or-later #}
+{% extends "browser/base.html" %}
+{% block head %}
+<title>API 设置 | BFD Browser</title>
+<style>
+    /* Settings page: scoped pink-theme refresh. All tokens come from base.html. */
+    /* Current API status */
+    .settings-page .settings-status-card > .section-head {
+        margin-bottom: 14px;
+    }
+
+    .settings-current-panel {
+        position: relative;
+        overflow: hidden;
+        padding: 20px 22px;
+        border: 1px solid color-mix(in oklab, var(--brand-solid) 22%, var(--border));
+        border-left: 3px solid var(--brand-solid);
+        border-radius: var(--stat-tile-radius);
+        background:
+            radial-gradient(420px 160px at 100% 0%, color-mix(in oklab, var(--brand-soft) 80%, transparent), transparent 70%),
+            linear-gradient(135deg, color-mix(in oklab, var(--surface-2) 82%, var(--surface)) 0%, var(--surface) 68%);
+        box-shadow: 0 18px 38px -28px color-mix(in oklab, var(--brand-solid) 60%, transparent);
+    }
+
+    .settings-current-panel::after {
+        content: "";
+        position: absolute;
+        right: 22px;
+        top: 50%;
+        width: 96px;
+        height: 96px;
+        margin-top: -48px;
+        border: 1px solid color-mix(in oklab, var(--brand-solid) 20%, transparent);
+        border-radius: 50%;
+        box-shadow:
+            0 0 0 14px color-mix(in oklab, var(--brand-solid) 7%, transparent),
+            0 0 0 30px color-mix(in oklab, var(--brand-solid) 4%, transparent);
+        pointer-events: none;
+    }
+
+    .settings-current-label {
+        position: relative;
+        z-index: 1;
+        display: inline-flex;
+        align-items: center;
+        gap: 7px;
+        margin-bottom: 8px;
+        color: var(--brand);
+        font-size: .76rem;
+        font-weight: 650;
+        letter-spacing: .04em;
+    }
+
+    .settings-current-label::before {
+        content: "";
+        flex: 0 0 auto;
+        width: 6px;
+        height: 6px;
+        border-radius: 50%;
+        background: var(--brand-solid);
+        box-shadow: 0 0 0 3px color-mix(in oklab, var(--brand-solid) 16%, transparent);
+    }
+
+    .settings-current-url {
+        position: relative;
+        z-index: 1;
+        color: var(--text);
+        font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace);
+        font-size: clamp(1.06rem, 2vw, 1.42rem);
+        font-weight: 650;
+        line-height: 1.45;
+        letter-spacing: -.01em;
+        overflow-wrap: anywhere;
+        word-break: break-all;
+    }
+
+    .settings-current-url--empty {
+        color: var(--muted);
+        font-family: var(--font-sans, "Inter", "Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif);
+        font-size: clamp(1rem, 1.7vw, 1.2rem);
+        font-weight: 650;
+        letter-spacing: 0;
+        word-break: normal;
+    }
+
+    .settings-setup-alert {
+        margin-bottom: var(--layout-stack-gap, 16px);
+        line-height: 1.7;
+    }
+
+    .settings-setup-alert strong {
+        color: var(--text);
+        font-weight: 700;
+    }
+
+    .settings-setup-alert code {
+        padding: 1px 5px;
+        border-radius: 5px;
+        background: color-mix(in oklab, var(--surface) 55%, transparent);
+        color: var(--brand);
+        font-size: .84em;
+    }
+
+    .settings-page .settings-url--empty {
+        color: var(--muted);
+        font-family: var(--font-sans, "Inter", "Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif);
+        font-size: .92rem;
+        font-weight: 600;
+    }
+
+    .settings-page .settings-facts {
+        grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) minmax(0, 1fr);
+        margin-top: 14px;
+    }
+
+    .settings-page .settings-url {
+        color: var(--text);
+        font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace);
+        font-size: .82rem;
+        line-height: 1.55;
+        word-break: break-all;
+    }
+
+    .settings-page .settings-facts .stat-hint {
+        margin-top: 5px;
+    }
+
+    /* State pills */
+    .settings-page .settings-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 4px 10px 4px 8px;
+        border: 1px solid var(--border);
+        border-radius: 999px;
+        background: color-mix(in oklab, var(--surface-2) 78%, transparent);
+        color: var(--muted);
+        font-size: .74rem;
+        font-weight: 650;
+        line-height: 1.2;
+        letter-spacing: .01em;
+        white-space: nowrap;
+        vertical-align: middle;
+    }
+
+    .settings-pill-dot {
+        flex: 0 0 auto;
+        width: 6px;
+        height: 6px;
+        border-radius: 50%;
+        background: currentColor;
+        opacity: .75;
+    }
+
+    .settings-pill--custom {
+        color: var(--brand);
+        border-color: color-mix(in oklab, var(--brand) 24%, var(--border));
+        background: var(--brand-soft);
+    }
+
+    .settings-pill--custom .settings-pill-dot {
+        background: var(--brand-solid);
+        opacity: 1;
+        box-shadow: 0 0 0 3px color-mix(in oklab, var(--brand-solid) 18%, transparent);
+    }
+
+    .settings-pill--default .settings-pill-dot {
+        background: var(--muted);
+        opacity: .6;
+    }
+
+    .settings-pill--enabled {
+        color: var(--text);
+        border-color: color-mix(in oklab, #2fb98a 28%, var(--border));
+        background: color-mix(in oklab, #2fb98a 10%, var(--surface-2));
+    }
+
+    .settings-pill--enabled .settings-pill-dot {
+        background: #2fb98a;
+        opacity: 1;
+        box-shadow: 0 0 0 3px color-mix(in oklab, #2fb98a 18%, transparent);
+    }
+
+    .settings-pill--disabled .settings-pill-dot {
+        background: var(--muted);
+        opacity: .55;
+    }
+
+    /* Form card */
+    .settings-page .settings-form-card .alert {
+        margin-bottom: 12px;
+    }
+
+    .settings-page .settings-form-card .form-label {
+        margin-bottom: 7px;
+        font-size: .84rem;
+        font-weight: 650;
+    }
+
+    .settings-page .settings-input {
+        height: 46px;
+        padding: 10px 14px;
+        border-radius: 12px;
+        background-color: color-mix(in oklab, var(--surface-2) 74%, transparent);
+        font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace);
+        font-size: .94rem;
+        line-height: 1.4;
+    }
+
+    .settings-page .settings-input:focus {
+        background-color: var(--surface);
+        box-shadow: 0 0 0 3px var(--brand-soft);
+    }
+
+    .settings-page .settings-input:disabled {
+        opacity: .58;
+        background-color: color-mix(in oklab, var(--surface-2) 58%, transparent);
+    }
+
+    .settings-page .settings-help {
+        display: flex;
+        align-items: flex-start;
+        gap: 8px;
+        margin-top: 8px;
+        padding: 10px 12px;
+        border: 1px solid color-mix(in oklab, var(--border) 90%, transparent);
+        border-radius: 12px;
+        background: color-mix(in oklab, var(--surface-2) 72%, transparent);
+        color: var(--muted);
+        font-size: .79rem;
+        line-height: 1.65;
+    }
+
+    .settings-help-icon {
+        flex: 0 0 auto;
+        width: 15px;
+        height: 15px;
+        margin-top: 3px;
+        color: var(--brand);
+    }
+
+    .settings-help-text {
+        min-width: 0;
+        overflow-wrap: anywhere;
+    }
+
+    .settings-actions {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 10px;
+        margin-top: 14px;
+    }
+
+    .settings-page .settings-actions .btn {
+        min-width: 96px;
+        padding: 9px 18px;
+        border-radius: 11px;
+    }
+
+    .settings-page .settings-form {
+        max-width: 820px;
+    }
+
+    /* Security notes */
+    .settings-page .settings-notes-card > .section-head {
+        margin-bottom: 14px;
+    }
+
+    .settings-page .settings-notes {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: var(--stat-grid-gap);
+        margin: 0;
+        padding: 0;
+        list-style: none;
+    }
+
+    .settings-note {
+        display: flex;
+        align-items: flex-start;
+        gap: 11px;
+        min-width: 0;
+        padding: 14px 15px;
+        border: 1px solid var(--border);
+        border-radius: 14px;
+        background: color-mix(in oklab, var(--surface-2) 78%, transparent);
+        transition: border-color .18s ease, background .18s ease;
+    }
+
+    .settings-note:hover {
+        border-color: color-mix(in oklab, var(--brand) 24%, var(--border));
+        background: color-mix(in oklab, var(--surface-2) 90%, var(--brand-soft));
+    }
+
+    .settings-note-icon {
+        flex: 0 0 auto;
+        display: grid;
+        place-items: center;
+        width: 32px;
+        height: 32px;
+        border-radius: 10px;
+        background: var(--brand-soft);
+        color: var(--brand);
+    }
+
+    .settings-note-icon .icon {
+        width: 16px;
+        height: 16px;
+    }
+
+    .settings-note-body {
+        min-width: 0;
+    }
+
+    .settings-note-title {
+        margin: 1px 0 4px;
+        color: var(--text);
+        font-size: .84rem;
+        font-weight: 700;
+    }
+
+    .settings-note-body p {
+        margin: 0;
+        color: var(--muted);
+        font-size: .8rem;
+        line-height: 1.68;
+        overflow-wrap: anywhere;
+    }
+
+    @media (max-width: 991.98px) {
+        .settings-page .settings-notes {
+            grid-template-columns: 1fr;
+        }
+    }
+
+    @media (max-width: 767.98px) {
+        .settings-page .settings-facts {
+            grid-template-columns: 1fr;
+            margin-top: 12px;
+        }
+
+        .settings-current-panel {
+            padding: 16px 16px;
+        }
+
+        .settings-current-url {
+            font-size: clamp(1.02rem, 4.6vw, 1.28rem);
+        }
+
+        .settings-page .settings-actions .btn {
+            flex: 1 1 120px;
+        }
+    }
+
+    @media (max-width: 575.98px) {
+        .settings-current-panel::after {
+            display: none;
+        }
+    }
+</style>
+{% endblock head %}
+{% block body %}
+<div class="settings-page">
+    {% if not api_base_url %}
+    {% if api_base_custom_allowed %}
+    <div class="alert alert-warning settings-setup-alert" role="status">
+        <strong>首次使用需要先填写 API 接口.</strong> 本站没有内置默认 API, 也不提供预设服务器; 请在下方手动输入一个 SponsorBlock 兼容的 API 服务器地址 (可以是服务器源站或完整 API 地址), 然后点击"保存". 保存前不会发起任何 API 请求.
+    </div>
+    {% else %}
+    <div class="alert alert-danger settings-setup-alert" role="alert">
+        <strong>站点暂时无法使用.</strong> 站点未设置默认 API 地址 (环境变量 <code>BSB_API_BASE_URL</code>), 同时禁用了自定义 API 地址; 请联系站点管理员完成配置.
+    </div>
+    {% endif %}
+    {% endif %}
+
+    <section class="page-section glass glow-border settings-status-card" aria-labelledby="settings-status-title">
+        <div class="section-head">
+            <h2 class="section-title" id="settings-status-title">当前 API 地址</h2>
+        </div>
+        <div class="settings-current-panel">
+            <div class="settings-current-label">当前生效地址</div>
+            {% if api_base_url %}
+            <div class="settings-current-url" title="{{ api_base_url }}">{{ api_base_url }}</div>
+            {% else %}
+            <div class="settings-current-url settings-current-url--empty">尚未配置 API 接口</div>
+            {% endif %}
+        </div>
+        <div class="user-stats user-stats--zh settings-facts">
+            <div class="user-stat-tile">
+                <div class="user-stat-label">默认地址</div>
+                {% if default_api_base_url %}
+                <div class="user-stat-value"><span class="settings-url" title="{{ default_api_base_url }}">{{ default_api_base_url }}</span></div>
+                {% else %}
+                <div class="user-stat-value"><span class="settings-url settings-url--empty">未设置</span></div>
+                <div class="stat-hint">站点没有内置默认 API, 首次使用需自行填写.</div>
+                {% endif %}
+            </div>
+            <div class="user-stat-tile">
+                <div class="user-stat-label">自定义状态</div>
+                <div class="user-stat-value">
+                    {% if api_base_is_custom %}
+                    <span class="badge settings-pill settings-pill--custom"><span class="settings-pill-dot" aria-hidden="true"></span>自定义</span>
+                    <div class="stat-hint">正在使用保存在当前浏览器的地址.</div>
+                    {% elif api_base_url %}
+                    <span class="badge settings-pill settings-pill--default"><span class="settings-pill-dot" aria-hidden="true"></span>默认</span>
+                    <div class="stat-hint">正在使用站点配置的默认地址.</div>
+                    {% else %}
+                    <span class="badge settings-pill settings-pill--default"><span class="settings-pill-dot" aria-hidden="true"></span>未配置</span>
+                    <div class="stat-hint">填写并保存 API 地址后生效.</div>
+                    {% endif %}
+                </div>
+            </div>
+            <div class="user-stat-tile">
+                <div class="user-stat-label">自定义地址</div>
+                <div class="user-stat-value">
+                    {% if api_base_custom_allowed %}
+                    <span class="badge settings-pill settings-pill--enabled"><span class="settings-pill-dot" aria-hidden="true"></span>已启用</span>
+                    <div class="stat-hint">可以在下方填写并保存自定义地址.</div>
+                    {% else %}
+                    <span class="badge settings-pill settings-pill--disabled"><span class="settings-pill-dot" aria-hidden="true"></span>已禁用</span>
+                    <div class="stat-hint">{% if default_api_base_url %}当前只能使用默认地址.{% else %}站点未配置默认 API, 请联系站点管理员.{% endif %}</div>
+                    {% endif %}
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <section class="page-section glass glow-border settings-form-card" aria-labelledby="settings-form-title">
+                <div class="section-head">
+                    <h2 class="section-title" id="settings-form-title">{% if api_base_url %}修改 API 地址{% else %}填写 API 地址{% endif %}</h2>
+                </div>
+                {% if api_base_error %}
+                <div class="alert alert-danger" role="alert">{{ api_base_error }}</div>
+                {% endif %}
+                {% if api_base_saved_message %}
+                <div class="alert alert-success" role="status">{{ api_base_saved_message }}</div>
+                {% endif %}
+                {% if not api_base_custom_allowed %}
+                <div class="alert alert-warning" role="alert">
+                    {% if default_api_base_url %}当前站点已禁用自定义 API 地址, 只能使用默认地址. 如需更改, 请联系站点管理员.{% else %}当前站点未设置默认 API 地址, 同时禁用了自定义 API 地址, 暂时无法使用. 请联系站点管理员配置 BSB_API_BASE_URL 或开启 BSB_ALLOW_CUSTOM_API_BASE.{% endif %}
+                </div>
+                {% endif %}
+                <form method="post" action="{% url 'api_settings' %}" class="settings-form">
+                    {% csrf_token %}
+                    <input type="hidden" name="next" value="{{ api_base_next }}">
+                    <label class="form-label" for="api_base">服务器地址或完整 API 地址</label>
+                    <input type="text" name="api_base" id="api_base" class="form-control settings-input"
+                        value="{{ api_base_input }}" placeholder="{% if default_api_base_url %}{{ default_api_base_url }}{% else %}https://example.com/api{% endif %}" autocomplete="url"
+                        inputmode="url" spellcheck="false" maxlength="2048"
+                        aria-describedby="api_base_help"{% if not api_base_custom_allowed %} disabled{% endif %}>
+                    <div class="form-text settings-help" id="api_base_help">
+                        <svg class="icon settings-help-icon" aria-hidden="true"><use href="#i-info"></use></svg>
+                        <span class="settings-help-text">输入服务器源站 (例如 https://example.com) 时会自动补上 /api; 带路径的地址会作为完整 API 地址使用 (例如 https://example.com/api). 仅支持 http:// 或 https://, 不能包含账号密码, 查询参数或片段; 只支持 ASCII 字母, 数字以及 . _ ~ : / % [ ] - 等安全字符 (路径中的其他字符请使用百分号编码); 地址最多 2048 个字符.</span>
+                    </div>
+                    <div class="settings-actions">
+                        <button type="submit" name="action" value="save" class="btn btn-primary"{% if not api_base_custom_allowed %} disabled{% endif %}>保存</button>
+                        <button type="submit" name="action" value="reset" class="btn btn-secondary"{% if not api_base_custom_allowed %} disabled{% elif not default_api_base_url and not api_base_url %} disabled{% endif %}>{% if default_api_base_url %}恢复默认{% else %}清除地址{% endif %}</button>
+                    </div>
+                </form>
+    </section>
+
+    <section class="page-section glass glow-border settings-notes-card" aria-labelledby="settings-notes-title">
+        <div class="section-head">
+            <h2 class="section-title" id="settings-notes-title">说明与安全提示</h2>
+        </div>
+        <ul class="settings-notes">
+            <li class="settings-note">
+                <span class="settings-note-icon" aria-hidden="true"><svg class="icon" aria-hidden="true"><use href="#i-info"></use></svg></span>
+                <div class="settings-note-body">
+                    <div class="settings-note-title">仅保存在此浏览器</div>
+                    <p>保存的 API 地址会写入当前浏览器的 HTTP-only Cookie, 不会保存到服务器数据库, 也不会影响其他浏览器或用户. {% if default_api_base_url %}清除浏览器 Cookie 或点击"恢复默认"后会恢复默认地址.{% else %}清除浏览器 Cookie 或点击"清除地址"后需要重新填写 API 地址.{% endif %}</p>
+                </div>
+            </li>
+            <li class="settings-note">
+                <span class="settings-note-icon" aria-hidden="true"><svg class="icon" aria-hidden="true"><use href="#i-shield"></use></svg></span>
+                <div class="settings-note-body">
+                    <div class="settings-note-title">只使用你信任的服务器</div>
+                    <p>API 请求由本站服务器代为发出, 而不是由你的浏览器直接访问. 请只填写你信任的服务器; 对方可能收到本站发出的请求内容.</p>
+                </div>
+            </li>
+            <li class="settings-note">
+                <span class="settings-note-icon" aria-hidden="true"><svg class="icon" aria-hidden="true"><use href="#i-link"></use></svg></span>
+                <div class="settings-note-body">
+                    <div class="settings-note-title">需要自己提供 API 地址</div>
+                    <p>本站不内置默认 API, 也不提供预设服务器, 与扩展的服务器设置方式一致: 请自行填写一个你信任的 SponsorBlock 兼容 API 服务器地址. 可以从扩展的服务器设置中复制地址, 或使用自建的兼容服务器.</p>
+                </div>
+            </li>
+        </ul>
+    </section>
+</div>
+{% endblock body %}

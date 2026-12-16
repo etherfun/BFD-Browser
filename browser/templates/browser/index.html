@@ -1,119 +1,135 @@
 {# SPDX-License-Identifier: AGPL-3.0-or-later #}
 {% extends "browser/base.html" %}
-{% load django_bootstrap5 %}
-{% load django_tables2 %}
-{% load i18n %}
-{% load l10n %}
 {% block head %}
-<title>BSB Browser</title>
+<title>BFD Browser | 我将闪电般空降 · 片段查看器</title>
 {% endblock head %}
 {% block body %}
-    <div class="page-section glass glow-border">
-    <div class="section-title">快速检索</div>
+<section class="page-section glass glow-border">
+    <div class="section-head">
+        <h2 class="section-title">快速检索</h2>
+        <span class="section-sub">按视频, 用户或片段 UUID 查找</span>
+    </div>
+    {% if search_error %}
+    <div class="alert alert-warning" role="alert">{{ search_error }}</div>
+    {% endif %}
     <div class="search-toolbar">
         <div class="search-card">
-            <form action={% url 'index' %} method="get">
-                <label class="form-label" for="videoid">视频 ID</label>
-                <input type="text" name="videoid" maxlength="64" class="form-control" placeholder="视频 ID / 小电视链接" required
+            <form action="{% url 'index' %}" method="get">
+                <div class="search-card-head">
+                    <span class="search-icon"><svg class="icon" aria-hidden="true"><use href="#i-play"></use></svg></span>
+                    <label class="form-label" for="videoid">视频 ID</label>
+                </div>
+                <input type="text" name="videoid" maxlength="512" class="form-control" placeholder="BV 号或小电视视频链接" required
                     id="videoid">
-                <div class="mt-1">
-                    <button type="submit" class="btn btn-primary">查看</button>
-                </div>
+                <button type="submit" class="btn btn-primary">
+                    <span>查看</span><svg class="icon" aria-hidden="true"><use href="#i-arrow-right"></use></svg>
+                </button>
             </form>
         </div>
         <div class="search-card">
-            <form action={% url 'index' %} method="get">
-                <label class="form-label" for="username">用户名</label>
-                <input type="text" name="username" maxlength="128" class="form-control" placeholder="用户名" required
+            <form action="{% url 'index' %}" method="get">
+                <div class="search-card-head">
+                    <span class="search-icon"><svg class="icon" aria-hidden="true"><use href="#i-user"></use></svg></span>
+                    <label class="form-label" for="username">用户名</label>
+                </div>
+                <input type="text" name="username" maxlength="64" class="form-control" placeholder="用户名" required
                     id="username">
-                <div class="mt-1">
-                    <button type="submit" class="btn btn-primary">查看</button>
-                </div>
+                <button type="submit" class="btn btn-primary">
+                    <span>查看</span><svg class="icon" aria-hidden="true"><use href="#i-arrow-right"></use></svg>
+                </button>
             </form>
         </div>
         <div class="search-card">
-            <form action={% url 'index' %} method="get">
-                <label class="form-label" for="userid">用户 ID</label>
-                <input type="text" name="userid" maxlength="128" class="form-control" placeholder="用户 ID" required
+            <form action="{% url 'index' %}" method="get">
+                <div class="search-card-head">
+                    <span class="search-icon"><svg class="icon" aria-hidden="true"><use href="#i-hash"></use></svg></span>
+                    <label class="form-label" for="userid">用户 ID</label>
+                </div>
+                <input type="text" name="userid" maxlength="128" class="form-control" placeholder="用户公开 ID" required
                     id="userid">
-                <div class="mt-1">
-                    <button type="submit" class="btn btn-primary">查看</button>
-                </div>
+                <button type="submit" class="btn btn-primary">
+                    <span>查看</span><svg class="icon" aria-hidden="true"><use href="#i-arrow-right"></use></svg>
+                </button>
             </form>
         </div>
         <div class="search-card">
-            <form action={% url 'index' %} method="get">
-                <label class="form-label" for="uuid">片段 UUID</label>
+            <form action="{% url 'index' %}" method="get">
+                <div class="search-card-head">
+                    <span class="search-icon"><svg class="icon" aria-hidden="true"><use href="#i-tag"></use></svg></span>
+                    <label class="form-label" for="uuid">片段 UUID</label>
+                </div>
                 <input type="text" name="uuid" maxlength="128" class="form-control" placeholder="片段 UUID" required
                     id="uuid">
-                <div class="mt-1">
-                    <button type="submit" class="btn btn-primary">查看</button>
-                </div>
+                <button type="submit" class="btn btn-primary">
+                    <span>查看</span><svg class="icon" aria-hidden="true"><use href="#i-arrow-right"></use></svg>
+                </button>
             </form>
         </div>
     </div>
-</div>
-{% block table %}
-<div class="row">
-    <div class="col">
-        <div class="table-container">
-            <table {% render_attrs table.attrs class="table table-hover modern-table" %}>
-                {% block table.thead %}
-                {% if table.show_header %}
-                <thead {{ table.attrs.thead.as_html }}>
-                    <tr>
-                        {% for column in table.columns %}
-                        <th {{ column.attrs.th.as_html }}>
-                            {{ column.header }}
-                        </th>
-                        {% endfor %}
-                    </tr>
-                </thead>
-                {% endif %}
-                {% endblock table.thead %}
-                {% block table.tbody %}
-                <tbody {{ table.attrs.tbody.as_html }}>
-                    {% for row in table.paginated_rows %}
-                    {% block table.tbody.row %}
-                    <tr {{ row.attrs.as_html }}>
-                        {% for column, cell in row.items %}
-                        <td {{ column.attrs.td.as_html }}>
-                            {% if column.localize == None %}
-                                {{ cell }}
-                            {% elif column.localize %}
-                                {{ cell|localize }}
-                            {% else %}
-                                {{ cell|unlocalize }}
-                            {% endif %}
-                        </td>
-                        {% endfor %}
-                    </tr>
-                    {% endblock table.tbody.row %}
-                    {% empty %}
-                    {% if table.empty_text %}
-                    {% block table.tbody.empty_text %}
-                    <tr>
-                        <td colspan="{{ table.columns|length }}">{{ table.empty_text }}</td>
-                    </tr>
-                    {% endblock table.tbody.empty_text %}
-                    {% endif %}
-                    {% endfor %}
-                </tbody>
-                {% endblock table.tbody %}
-                {% block table.tfoot %}
-                {% if table.has_footer %}
-                <tfoot {{ table.attrs.tfoot.as_html }}>
-                    <tr>
-                        {% for column in table.columns %}
-                        <td {{ column.attrs.tf.as_html }}>{{ column.footer }}</td>
-                        {% endfor %}
-                    </tr>
-                </tfoot>
-                {% endif %}
-                {% endblock table.tfoot %}
-            </table>
+    <p class="search-note">本站通过 SponsorBlock 兼容 API 按需获取数据, 支持按视频 ID, 用户名, 用户 ID 或片段 UUID 检索. 受 API 限制, 不提供全站最近片段列表.</p>
+</section>
+
+{% if overview_stats or stat_error %}
+<section class="page-section glass glow-border">
+    <div class="section-head">
+        <h2 class="section-title">平台概览</h2>
+        <span class="section-sub">来自当前生效 API 的社区统计</span>
+    </div>
+    {% if stat_error %}
+    <div class="alert alert-warning" role="alert">{{ stat_error }}</div>
+    {% endif %}
+    {% if overview_stats %}
+    <div class="overview-grid">
+        {% for stat in overview_stats %}
+        <div class="overview-card"{% if stat.hint %} title="{{ stat.hint }}"{% endif %}>
+            <div class="overview-head">
+                <span class="overview-icon">
+                    <svg class="icon" aria-hidden="true">
+                        {% if '省' in stat.label %}<use href="#i-clock"></use>
+                        {% elif '跳过' in stat.label or '提交' in stat.label %}<use href="#i-skip"></use>
+                        {% else %}<use href="#i-users"></use>{% endif %}
+                    </svg>
+                </span>
+                <span>{{ stat.label }}</span>
+            </div>
+            <div class="overview-value">{{ stat.value }}</div>
+            {% if stat.hint %}<div class="overview-hint">{{ stat.hint }}</div>{% endif %}
+        </div>
+        {% endfor %}
+    </div>
+    {% endif %}
+</section>
+{% endif %}
+
+<section class="page-section glass glow-border home-guide">
+    <div class="section-head">
+        <h2 class="section-title">使用指南</h2>
+        <span class="section-sub">三步找到想要的片段</span>
+    </div>
+    <div class="guide-grid">
+        <div class="guide-step">
+            <div class="guide-step-top">
+                <span class="guide-num">01</span>
+                <h3>输入检索条件</h3>
+            </div>
+            <p>粘贴视频 ID 或小电视链接, 也可以输入用户名, 公开用户 ID 或片段 UUID.</p>
+        </div>
+        <div class="guide-step">
+            <div class="guide-step-top">
+                <span class="guide-num">02</span>
+                <h3>浏览并筛选片段</h3>
+            </div>
+            <p>在视频页按类型, 操作, 票数与观看范围筛选, 查看每个片段的起止时间和状态.</p>
+        </div>
+        <div class="guide-step">
+            <div class="guide-step-top">
+                <span class="guide-num">03</span>
+                <h3>查看用户与详情</h3>
+            </div>
+            <p>进入用户页查看统计和最近提交, 或打开片段 UUID 页查看详情.</p>
         </div>
     </div>
-</div>
-{% endblock table %}
+</section>
+
+{% block table %}{% endblock table %}
 {% endblock body %}

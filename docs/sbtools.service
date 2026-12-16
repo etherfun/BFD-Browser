@@ -1,21 +1,33 @@
 [Unit]
-Description = SBtools daemon
+Description = BFD Browser daemon
 After = network.target
 
 [Service]
-PIDFile=/run/sponsorblock/sponsorblock.pid
-User=sponsorblock
-Group=sponsorblock
-RuntimeDirectory=SBtools
-WorkingDirectory=/srv/sponsorblock/SBtools
-ExecStart=/srv/sponsorblock/SBtools/venv/bin/gunicorn -b 127.0.0.1:5002 --pid /run/SBtools/sponsorblock.pid SBtools.wsgi
-ExecReload=/bin/kill -s HUP $MAINPID
-ExecStop=/bin/kill -s TERM $MAINPID
-PrivateTmp=true
-Environment="DJANGO_SETTINGS_MODULE=SBtools.settings.production"
-Environment="SECRET_KEY=changeme"
-Environment="DB_PASSWORD=changeme"
-Environment="STATIC_ROOT=/srv/http/sbtools/static/"
+User = sponsorblock
+Group = sponsorblock
+RuntimeDirectory = sbtools
+WorkingDirectory = /srv/sponsorblock
+ExecStart = /srv/sponsorblock/venv/bin/gunicorn -b 127.0.0.1:5002 --pid /run/sbtools/sbtools.pid SBtools.wsgi:application
+ExecReload = /bin/kill -s HUP $MAINPID
+ExecStop = /bin/kill -s TERM $MAINPID
+PrivateTmp = true
+Environment = "DJANGO_SETTINGS_MODULE=SBtools.settings.production"
+Environment = "SECRET_KEY=changeme"
+Environment = "STATIC_ROOT=/srv/http/sbtools/static/"
+# Site-wide default API. There is no built-in default; this example sets one
+# because custom per-browser addresses are disabled below. Set it to your own
+# compatible server, or drop it and set BSB_ALLOW_CUSTOM_API_BASE=true if
+# visitors should enter their own API in /settings/api/.
+Environment = "BSB_API_BASE_URL=https://bsb.mugendaimewtype.com/api"
+# Keep false on a public server: true lets any visitor make this server request
+# an arbitrary (including internal) API host through a cookie. Enable only for
+# trusted or self-hosted use.
+Environment = "BSB_ALLOW_CUSTOM_API_BASE=false"
+Environment = "BSB_API_ORIGIN=BSBbrowser"
+Environment = "BSB_API_EXT_VERSION=0.1.0"
+Environment = "BSB_API_TIMEOUT_SECONDS=10"
+Environment = "BSB_USER_CACHE_SECONDS=300"
+Environment = "BSB_STATS_CACHE_SECONDS=300"
 
 [Install]
-WantedBy=multi-user.target
+WantedBy = multi-user.target

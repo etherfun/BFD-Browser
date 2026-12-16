@@ -1,0 +1,16 @@
+{# SPDX-License-Identifier: AGPL-3.0-or-later #}
+{% extends "browser/base.html" %}
+{% block head %}
+<title>请求出错 | BFD Browser</title>
+{% endblock head %}
+{% block body %}
+<div class="page-section glass glow-border error-card">
+    <div class="error-glyph" aria-hidden="true">{% if status_code %}{{ status_code }}{% else %}!{% endif %}</div>
+    <div class="error-copy">
+        <div class="hero-label">请求未完成</div>
+        <h1 class="error-title">请求出错{% if status_code %} ({{ status_code }}){% endif %}</h1>
+        <p class="error-message">{{ message|default:"请求未能完成, 请稍后再试." }}</p>
+        <a href="{% url 'index' %}" class="btn btn-primary">返回首页<svg class="icon" aria-hidden="true"><use href="#i-arrow-right"></use></svg></a>
+    </div>
+</div>
+{% endblock body %}

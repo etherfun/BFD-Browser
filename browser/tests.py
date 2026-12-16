@@ -1,45 +1,1860 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
+"""Tests for the API-backed browser: filters, view models, views, and data loading."""
+import copy
+import html
 from unittest.mock import patch
+from urllib.parse import parse_qs, unquote, urlsplit
 
-from django.test import RequestFactory, SimpleTestCase, override_settings
+from django.conf import settings
+from django.core.cache import cache
+from django.http import QueryDict
+from django.test import Client, RequestFactory, SimpleTestCase, override_settings
+from django.urls import reverse
 
-from .views import updated, view_404
+from .api_client import (
+    SponsorBlockApiBadRequest,
+    SponsorBlockApiNotFound,
+    SponsorBlockApiUnavailable,
+)
+from .api_config import (
+    API_COOKIE_NAME,
+    get_api_base_state,
+    normalize_api_base,
+    validate_api_base,
+)
+from .api_data import (
+    fetch_overview_stats,
+    fetch_segment,
+    fetch_segment_page,
+    fetch_user,
+    friendly_api_error,
+    get_user_info_cached,
+    parse_search_segment,
+    resolve_user_summaries,
+)
+from .categories import ACTION_TYPE_CHOICES, CATEGORY_CHOICES
+from .filters import parse_search_filters
+
+from .records import (
+    Segment,
+    Submission,
+    User,
+    compute_total_pages,
+    format_duration,
+    format_submitted,
+    format_timecode,
+)
+from .views import extract_video_id, is_bvid, view_500
+
+BVID = 'BV1xx411c7mD'
+UUID1 = '11111111-1111-4111-8111-111111111111'
+UUID2 = '22222222-2222-4222-8222-222222222222'
+USER1 = 'a' * 64
+USER2 = 'b' * 64
+ALL_ACTION_TYPES = ['skip', 'mute', 'full', 'poi']
+DEFAULT_SEARCH_KWARGS = {'action_types': ALL_ACTION_TYPES}
+
+TEST_CACHES = {
+    'default': {
+        'BACKEND': 'django.core.cache.backends.locmem.LocMemCache',
+        'LOCATION': 'bsb-browser-tests',
+    }
+}
 
 
-class NotFoundPageTests(SimpleTestCase):
-    def test_404_page_renders_without_table_context(self):
-        request = RequestFactory().get('/username/missing/')
+def make_user_info(user_id=USER1, user_name='测试用户', **overrides):
+    data = {
+        'userID': user_id,
+        'userName': user_name,
+        'minutesSaved': 12.5,
+        'segmentCount': 10,
+        'ignoredSegmentCount': 2,
+        'viewCount': 300,
+        'ignoredViewCount': 5,
+        'warnings': 1,
+        'warningReason': ['警告原因'],
+        'reputation': 3.5,
+        'vip': 1,
+        'lastSegmentID': UUID1,
+        'permissions': {},
+    }
+    data.update(overrides)
+    return data
 
-        with patch('browser.views.updated', return_value='2026-04-06 00:00:00'):
-            response = view_404(request, exception=None)
+
+def make_search_segment(segment_uuid=UUID1, user_id=USER1, **overrides):
+    data = {
+        'UUID': segment_uuid,
+        'cid': '100',
+        'timeSubmitted': 1700000000000,
+        'startTime': 12.5,
+        'endTime': 25.0,
+        'category': 'sponsor',
+        'actionType': 'skip',
+        'votes': 5,
+        'views': 100,
+        'locked': 0,
+        'hidden': 0,
+        'shadowHidden': 0,
+        'userID': user_id,
+        'description': '',
+    }
+    data.update(overrides)
+    return data
+
+
+def make_info_segment(segment_uuid=UUID1, **overrides):
+    data = {
+        'UUID': segment_uuid,
+        'videoID': BVID,
+        'cid': '100',
+        'startTime': 12.5,
+        'endTime': 25.0,
+        'votes': 8,
+        'locked': 1,
+        'userID': USER1,
+        'timeSubmitted': 1700000000000,
+        'views': 123,
+        'category': 'sponsor',
+        'actionType': 'skip',
+        'videoDuration': 600,
+        'hidden': 0,
+        'reputation': 42,
+        'shadowHidden': 0,
+        'hashedVideoID': 'hashed-bvid',
+        'userAgent': 'Chrome/1.0',
+        'description': '',
+    }
+    data.update(overrides)
+    return data
+
+
+def make_search_payload(segments=None, count=None, page=1):
+    if segments is None:
+        segments = [
+            make_search_segment(),
+            make_search_segment(
+                UUID2,
+                USER2,
+                category='intro',
+                actionType='mute',
+                votes=-2,
+                views=20,
+                locked=1,
+                hidden=1,
+                shadowHidden=1,
+                startTime=30.0,
+                endTime=40.0,
+                timeSubmitted=1700000100000,
+            ),
+        ]
+    if count is None:
+        count = len(segments)
+    return {'segmentCount': count, 'page': page, 'segments': segments}
+
+
+def make_user_stats():
+    return {
+        'userID': USER1,
+        'userName': '测试用户',
+        'overallStats': {'minutesSaved': 12.5, 'segmentCount': 10},
+        'categoryCount': {
+            'sponsor': 10,
+            'intro': 2,
+            'aigc': 0,
+            'unknown_key': 1,
+        },
+        'actionTypeCount': {'skip': 8, 'mute': 2},
+    }
+
+
+def make_submission(segment_uuid=UUID1, video_id=BVID, **overrides):
+    data = {
+        'uuid': segment_uuid,
+        'videoID': video_id,
+        'cid': '100',
+        'part': 1,
+        'title': '测试视频',
+        'startTime': 12.5,
+        'endTime': 25.0,
+        'category': 'sponsor',
+        'actionType': 'skip',
+        'skips': 6,
+        'timeSubmitted': 1700000000000,
+        'status': 'visible',
+        'positive': False,
+    }
+    data.update(overrides)
+    return data
+
+
+def make_contribution_stats(recent_submissions=None):
+    if recent_submissions is None:
+        recent_submissions = [make_submission()]
+    return {
+        'apiVersion': 1,
+        'publicUserID': USER1,
+        'userName': '测试用户',
+        'year': 2026,
+        'today': '2026-12-15',
+        'recentSubmissions': recent_submissions,
+    }
+
+
+class FakeApiClient:
+    """In-memory stand-in for SponsorBlockApiClient used by view/data tests."""
+
+    def __init__(self):
+        self.base_url = 'https://api.example.test/api'
+        self.search_calls = []
+        self.search_segments_handler = None
+        self.search_result = make_search_payload(count=25)
+        self.search_error = None
+
+        self.lock_calls = []
+        self.lock_results = {'skip': ['sponsor'], 'mute': ['music_offtopic'], 'full': []}
+        self.lock_reason = 'VIP 锁定'
+        self.lock_error = None
+
+        self.user_info_calls = []
+        self.user_infos = {
+            USER1: make_user_info(),
+            USER2: make_user_info(USER2, '第二用户', vip=0, warningReason=[], lastSegmentID=None),
+        }
+        self.user_info_error = None
+        self.user_info_errors = {}
+
+        self.user_stats_calls = []
+        self.user_stats_result = make_user_stats()
+        self.user_stats_error = None
+
+        self.contribution_stats_calls = []
+        self.contribution_stats_result = make_contribution_stats()
+        self.contribution_stats_error = SponsorBlockApiNotFound(
+            'contributionStats unavailable', status_code=404
+        )
+
+        self.segment_info_calls = []
+        self.segment_infos = {
+            UUID1: make_info_segment(),
+            UUID2: make_info_segment(
+                UUID2,
+                userID=USER2,
+                startTime=30.0,
+                endTime=40.0,
+                category='intro',
+                actionType='mute',
+            ),
+        }
+        self.segment_info_error = None
+        self.segment_info_errors = {}
+
+        self.search_users_calls = []
+        self.search_users_result = [{'userName': '测试用户', 'userID': USER1}]
+        self.search_users_error = None
+
+        self.total_stats_result = {
+            'userCount': 1_000,
+            'activeUsers': 12_345,
+            'viewCount': 2_000_000,
+            'totalSubmissions': 3_000,
+            'minutesSaved': 50_000,
+        }
+        self.total_stats_error = None
+        self.total_stats_calls = []
+        self.days_saved_result = {'daysSaved': '12345.67'}
+        self.days_saved_error = None
+        self.days_saved_calls = []
+
+        self.community_stats_calls = []
+        self.community_stats_result = {
+            'today': '2026-12-15',
+            'totals': {'savedMs': 86_400_000, 'skips': 12_345, 'contributors': 678},
+        }
+        self.community_stats_error = SponsorBlockApiNotFound(
+            'communityStats unavailable', status_code=404
+        )
+
+    def search_segments(self, video_id, *, page=0, **kwargs):
+        self.search_calls.append({'video_id': video_id, 'page': page, 'kwargs': kwargs})
+        if self.search_error is not None:
+            raise self.search_error
+        if self.search_segments_handler is not None:
+            return self.search_segments_handler(video_id, page, kwargs)
+        result = copy.deepcopy(self.search_result)
+        result['page'] = page
+        return result
+
+    def lock_categories(self, video_id, *, action_types=None):
+        actions = list(action_types) if action_types else []
+        self.lock_calls.append({'video_id': video_id, 'action_types': actions})
+        if self.lock_error is not None:
+            raise self.lock_error
+        action = actions[0] if actions else None
+        return {
+            'categories': list(self.lock_results.get(action, [])),
+            'reason': self.lock_reason,
+            'actionTypes': actions,
+        }
+
+    def user_info(self, public_user_id, *, values=None):
+        self.user_info_calls.append(public_user_id)
+        error = self.user_info_errors.get(public_user_id) or self.user_info_error
+        if error is not None:
+            raise error
+        if public_user_id in self.user_infos:
+            return copy.deepcopy(self.user_infos[public_user_id])
+        return make_user_info(public_user_id, public_user_id, warningReason=[], lastSegmentID=None)
+
+    def user_stats(
+        self,
+        public_user_id,
+        *,
+        fetch_category_stats=False,
+        fetch_action_type_stats=False,
+    ):
+        self.user_stats_calls.append({
+            'public_user_id': public_user_id,
+            'fetch_category_stats': fetch_category_stats,
+            'fetch_action_type_stats': fetch_action_type_stats,
+        })
+        if self.user_stats_error is not None:
+            raise self.user_stats_error
+        return copy.deepcopy(self.user_stats_result)
+
+    def contribution_stats(self, public_user_id, *, year=None):
+        self.contribution_stats_calls.append({
+            'public_user_id': public_user_id,
+            'year': year,
+        })
+        if self.contribution_stats_error is not None:
+            raise self.contribution_stats_error
+        return copy.deepcopy(self.contribution_stats_result)
+
+    def segment_info(self, segment_uuid):
+        self.segment_info_calls.append(segment_uuid)
+        error = self.segment_info_errors.get(segment_uuid) or self.segment_info_error
+        if error is not None:
+            raise error
+        if segment_uuid in self.segment_infos:
+            return copy.deepcopy(self.segment_infos[segment_uuid])
+        return make_info_segment(segment_uuid)
+
+    def search_users(self, username, *, exact=True):
+        self.search_users_calls.append({'username': username, 'exact': exact})
+        if self.search_users_error is not None:
+            raise self.search_users_error
+        return copy.deepcopy(self.search_users_result)
+
+    def get_total_stats(self, *, count_contributing_users=False):
+        self.total_stats_calls.append(count_contributing_users)
+        if self.total_stats_error is not None:
+            raise self.total_stats_error
+        return copy.deepcopy(self.total_stats_result)
+
+    def get_days_saved_formatted(self):
+        self.days_saved_calls.append(True)
+        if self.days_saved_error is not None:
+            raise self.days_saved_error
+        return copy.deepcopy(self.days_saved_result)
+
+    def get_community_stats(self):
+        self.community_stats_calls.append(True)
+        if self.community_stats_error is not None:
+            raise self.community_stats_error
+        return copy.deepcopy(self.community_stats_result)
+
+
+class SearchFilterTests(SimpleTestCase):
+    def test_empty_query_defaults(self):
+        filters = parse_search_filters(QueryDict(''))
+
+        self.assertEqual(filters.categories, ())
+        self.assertEqual(filters.action_types, ())
+        self.assertIsNone(filters.min_votes)
+        self.assertIsNone(filters.max_votes)
+        self.assertIsNone(filters.min_views)
+        self.assertIsNone(filters.max_views)
+        self.assertIsNone(filters.locked)
+        self.assertIsNone(filters.hidden)
+        self.assertIsNone(filters.ignored)
+        self.assertEqual(filters.page, 1)
+        self.assertIsNone(filters.error)
+        self.assertEqual(filters.api_kwargs(), DEFAULT_SEARCH_KWARGS)
+        self.assertFalse(filters.has_active_filters())
+        self.assertEqual(filters.page_url(2), '?page=2')
+        self.assertEqual(filters.values, {
+            'minVotes': '', 'maxVotes': '', 'minViews': '', 'maxViews': '',
+            'category': [], 'actionType': [], 'locked': '', 'hidden': '', 'ignored': '',
+        })
+
+    def test_complete_query_is_parsed_and_forwarded(self):
+        query = QueryDict(
+            'minVotes=5&maxVotes=20&minViews=10&maxViews=100'
+            '&category=sponsor&category=intro&category=unknown'
+            '&actionType=skip&actionType=bogus'
+            '&locked=true&hidden=false&ignored=true&page=2'
+        )
+        filters = parse_search_filters(query)
+
+        self.assertIsNone(filters.error)
+        self.assertEqual(filters.api_kwargs(), {
+            'categories': ['sponsor', 'intro'],
+            'action_types': ['skip'],
+            'min_votes': 5,
+            'max_votes': 20,
+            'min_views': 10,
+            'max_views': 100,
+            'locked': True,
+            'hidden': False,
+            'ignored': True,
+        })
+        self.assertEqual(filters.page, 2)
+        self.assertEqual(filters.values['category'], ['sponsor', 'intro'])
+        self.assertEqual(filters.values['actionType'], ['skip'])
+        self.assertEqual(filters.values['locked'], 'true')
+        self.assertEqual(filters.values['hidden'], 'false')
+        self.assertEqual(filters.values['ignored'], 'true')
+        self.assertTrue(filters.has_active_filters())
+        self.assertEqual(
+            filters.page_url(3),
+            '?minVotes=5&maxVotes=20&minViews=10&maxViews=100'
+            '&category=sponsor&category=intro&actionType=skip'
+            '&locked=true&hidden=false&ignored=true&page=3',
+        )
+
+    def test_invalid_numbers_become_an_error_and_are_not_forwarded(self):
+        filters = parse_search_filters(QueryDict(
+            'minVotes=abc&maxViews=1.5&page=nope&category=unknown&locked=maybe'
+        ))
+
+        self.assertEqual(filters.error, '筛选参数无效: 票数下限必须是整数; 观看上限必须是整数.')
+        self.assertEqual(filters.values['minVotes'], 'abc')
+        self.assertEqual(filters.values['maxViews'], '1.5')
+        self.assertEqual(filters.values['locked'], '')
+        self.assertEqual(filters.categories, ())
+        self.assertEqual(filters.page, 1)
+        self.assertEqual(filters.api_kwargs(), DEFAULT_SEARCH_KWARGS)
+        self.assertFalse(filters.has_active_filters())
+        self.assertEqual(filters.page_url(2), '?page=2')
+
+    def test_negative_or_zero_page_is_clamped_to_one(self):
+        self.assertEqual(parse_search_filters(QueryDict('page=-3')).page, 1)
+        self.assertEqual(parse_search_filters(QueryDict('page=0')).page, 1)
+
+    def test_aigc_group_is_normalized_in_query_and_expanded_for_api(self):
+        filters = parse_search_filters(QueryDict(
+            'category=aigc&category=aigc_overall&category=aigc_voiceover'
+        ))
+
+        self.assertEqual(filters.categories, ('aigc',))
+        self.assertEqual(filters.values['category'], ['aigc'])
+        self.assertEqual(
+            filters.api_kwargs()['categories'],
+            ['aigc_voiceover', 'aigc_script', 'aigc_video', 'aigc_overall'],
+        )
+        self.assertEqual(filters.page_url(2), '?category=aigc&page=2')
+
+
+class VideoIdExtractionTests(SimpleTestCase):
+    def test_accepts_bvid_and_bilibili_urls(self):
+        for value in (
+            BVID,
+            f'https://www.bilibili.com/video/{BVID}/',
+            f'https://www.bilibili.com/video/{BVID}/?p=2&spm=abc',
+            f'https://m.bilibili.com/video/{BVID}',
+            f'www.bilibili.com/video/{BVID}/',
+        ):
+            with self.subTest(value=value):
+                self.assertEqual(extract_video_id(value), BVID)
+
+    def test_rejects_unknown_values(self):
+        for value in ('', 'not-a-video', 'BV123', f'https://example.com/video/{BVID}', 'b23.tv/abc'):
+            with self.subTest(value=value):
+                with self.assertRaises(ValueError):
+                    extract_video_id(value)
+
+    def test_bvid_validation_is_strict(self):
+        self.assertTrue(is_bvid(BVID))
+        self.assertFalse(is_bvid('bv1xx411c7mD'))
+        self.assertFalse(is_bvid(BVID + 'x'))
+
+
+class RecordFormattingTests(SimpleTestCase):
+    def test_timecodes_and_durations(self):
+        self.assertEqual(format_timecode(12.5), '00:12.500')
+        self.assertEqual(format_timecode(3723.456), '62:03.456')
+        self.assertEqual(format_timecode(-1.0), '-00:01.000')
+        self.assertEqual(format_duration(600), '10:00')
+        self.assertEqual(format_duration(3661), '1:01:01')
+        self.assertEqual(format_duration(0), '00:00')
+        self.assertEqual(format_duration(-5), '00:00')
+
+    def test_submitted_time_uses_china_time(self):
+        self.assertEqual(format_submitted(1700000000000), '2023-11-15 06:13:20')
+        self.assertEqual(format_submitted(0), '—')
+        self.assertEqual(format_submitted(None), '—')
+        self.assertEqual(format_submitted(float('nan')), '—')
+        self.assertEqual(format_submitted(10 ** 30), '—')
+        self.assertEqual(format_submitted(10 ** 400), '—')
+
+    def test_non_finite_numbers_use_safe_defaults(self):
+        self.assertEqual(format_timecode(float('nan')), '00:00.000')
+        self.assertEqual(format_timecode(float('inf')), '00:00.000')
+        self.assertEqual(format_duration(float('nan')), '00:00')
+        self.assertEqual(format_duration(float('inf')), '00:00')
+        self.assertEqual(format_timecode(10 ** 400), '00:00.000')
+        self.assertEqual(format_duration(10 ** 400), '00:00')
+
+    def test_segment_display_properties(self):
+        segment = Segment(
+            uuid=UUID1,
+            video_id=BVID,
+            start_time=12.5,
+            end_time=25.0,
+            category='sponsor',
+            action_type='skip',
+            hidden=1,
+            shadow_hidden=1,
+            time_submitted=1700000000000,
+            video_duration=600,
+        )
+
+        self.assertEqual(segment.length, 12.5)
+        self.assertEqual(segment.start_display, '00:12.500')
+        self.assertEqual(segment.end_display, '00:25.000')
+        self.assertEqual(segment.length_display, '00:12.500')
+        self.assertEqual(segment.submitted_display, '2023-11-15 06:13:20')
+        self.assertEqual(segment.video_duration_display, '10:00')
+        self.assertEqual(segment.category_display, '赞助/恰饭')
+        self.assertEqual(segment.action_icon, '⏭️')
+        self.assertEqual(segment.hidden_display, '❌')
+        self.assertEqual(segment.shadow_hidden_display, '❌')
+
+    def test_empty_segment_fallbacks(self):
+        segment = Segment(uuid=UUID1, video_id=BVID)
+
+        self.assertEqual(segment.submitted_display, '—')
+        self.assertEqual(segment.video_duration_display, '—')
+        self.assertEqual(segment.category_display, '')
+        self.assertEqual(segment.action_icon, '—')
+        self.assertEqual(segment.hidden_display, '—')
+        self.assertEqual(segment.shadow_hidden_display, '—')
+
+    def test_video_ids_containing_slash_are_not_linkable(self):
+        for video_id in ('BV1/evil', '/BV1xx411c7mD', ''):
+            with self.subTest(video_id=video_id):
+                self.assertFalse(Segment(uuid=UUID1, video_id=video_id).video_linkable)
+                self.assertFalse(Submission(uuid=UUID1, video_id=video_id).video_linkable)
+        self.assertTrue(Segment(uuid=UUID1, video_id=BVID).video_linkable)
+        self.assertTrue(Submission(uuid=UUID1, video_id=BVID).video_linkable)
+
+    def test_user_username_fallback(self):
+        self.assertFalse(User(user_id=USER1, user_name=USER1).has_custom_username)
+        self.assertEqual(User(user_id=USER1, user_name=USER1).display_name, USER1)
+        self.assertTrue(User(user_id=USER1, user_name='Alice').has_custom_username)
+        self.assertEqual(compute_total_pages(0, 10), 1)
+        self.assertEqual(compute_total_pages(25, 10), 3)
+        self.assertEqual(compute_total_pages(20, 10), 2)
+
+
+@override_settings(CACHES=TEST_CACHES)
+class ApiDataLayerTests(SimpleTestCase):
+    def setUp(self):
+        cache.clear()
+        self.api = FakeApiClient()
+
+    def test_user_info_is_cached_between_lookups(self):
+        first = get_user_info_cached(USER1, self.api)
+        second = get_user_info_cached(USER1, self.api)
+
+        self.assertEqual(first['userName'], '测试用户')
+        self.assertEqual(second['userName'], '测试用户')
+        self.assertEqual(self.api.user_info_calls, [USER1])
+
+    def test_resolve_user_summaries_tolerates_one_failed_user(self):
+        self.api.user_info_errors[USER2] = SponsorBlockApiUnavailable('down')
+
+        users = resolve_user_summaries([USER1, USER2], client=self.api)
+
+        self.assertIn(USER1, users)
+        self.assertNotIn(USER2, users)
+        self.assertEqual(users[USER1].user_name, '测试用户')
+        self.assertTrue(users[USER1].vip)
+
+    def test_fetch_segment_page_clamps_out_of_range_page_and_resolves_users(self):
+        def handler(video_id, page, kwargs):
+            return make_search_payload(segments=[make_search_segment()], count=25, page=page)
+
+        self.api.search_segments_handler = handler
+        filters = parse_search_filters(QueryDict('page=9'))
+
+        page = fetch_segment_page(BVID, filters, client=self.api)
+
+        self.assertEqual(page.page, 3)
+        self.assertEqual(page.total_pages, 3)
+        self.assertEqual(page.total_count, 25)
+        self.assertEqual([call['page'] for call in self.api.search_calls], [8, 2])
+        self.assertEqual(page.segments[0].user_name, '测试用户')
+        self.assertEqual(page.segments[0].user_is_vip, True)
+
+    def test_fetch_segment_page_treats_not_found_as_empty(self):
+        self.api.search_error = SponsorBlockApiNotFound('missing', status_code=404)
+
+        page = fetch_segment_page(BVID, parse_search_filters(QueryDict('')), client=self.api)
+
+        self.assertEqual(page.segments, [])
+        self.assertEqual(page.total_count, 0)
+        self.assertEqual(page.page, 1)
+        self.assertEqual(page.total_pages, 1)
+
+    def test_fetch_user_aggregates_aigc_subcategories_in_category_stats(self):
+        stats = make_user_stats()
+        stats['categoryCount'] = {
+            'aigc_overall': 3,
+            'aigc_voiceover': 2,
+            'aigc_script': 1,
+            'aigc_video': 4,
+            'sponsor': 2,
+        }
+        self.api.user_stats_result = stats
+
+        user = fetch_user(USER1, include_stats=True, client=self.api)
+
+        self.assertEqual(user.category_stats, [
+            {'key': 'sponsor', 'label': '赞助/恰饭', 'count': 2},
+            {'key': 'aigc', 'label': 'AIGC 内容', 'count': 10},
+        ])
+
+    def test_fetch_segment_page_keeps_rows_without_uuid(self):
+        self.api.search_segments_handler = lambda video_id, page, kwargs: make_search_payload(
+            segments=[{}, make_search_segment()],
+            count=2,
+            page=page,
+        )
+
+        page = fetch_segment_page(BVID, parse_search_filters(QueryDict('')), client=self.api)
+
+        self.assertEqual([segment.uuid for segment in page.segments], ['', UUID1])
+        self.assertEqual(self.api.user_info_calls, [USER1])
+
+    def test_get_user_info_cached_rejects_info_missing_user_id(self):
+        incomplete = make_user_info()
+        incomplete.pop('userID')
+        self.api.user_infos[USER1] = incomplete
+
+        with self.assertRaises(SponsorBlockApiUnavailable):
+            get_user_info_cached(USER1, client=self.api)
+
+        self.api.user_infos[USER1] = make_user_info()
+        info = get_user_info_cached(USER1, client=self.api)
+        self.assertEqual(info['userID'], USER1)
+        self.assertEqual(self.api.user_info_calls, [USER1, USER1])
+
+    def test_fetch_segment_rejects_incomplete_info(self):
+        self.api.segment_infos[UUID1] = {'UUID': UUID1, 'videoID': BVID}
+
+        with self.assertRaises(SponsorBlockApiUnavailable):
+            fetch_segment(UUID1, client=self.api)
+
+    def test_fetch_user_tolerates_optional_stats_and_last_segment_failures(self):
+        self.api.user_stats_error = SponsorBlockApiUnavailable('stats down')
+        self.api.segment_info_error = SponsorBlockApiNotFound('segment missing', status_code=404)
+
+        user = fetch_user(USER1, include_stats=True, include_last_segment=True, client=self.api)
+
+        self.assertEqual(user.user_name, '测试用户')
+        self.assertEqual(user.segment_count, 10)
+        self.assertEqual(user.category_stats, [])
+        self.assertEqual(user.action_type_stats, [])
+        self.assertIsNone(user.last_segment)
+
+    def test_fetch_user_prefers_recent_submissions_from_contribution_stats(self):
+        self.api.contribution_stats_error = None
+        self.api.contribution_stats_result = make_contribution_stats([
+            make_submission(UUID1, BVID, title='第一个视频', positive='false'),
+            make_submission(
+                UUID2,
+                'BV1yy411c7mD',
+                title='第二个视频',
+                category='intro',
+                actionType='mute',
+                startTime=30.0,
+                endTime=40.0,
+                skips=0,
+                status='hidden',
+                positive=True,
+                timeSubmitted=1700000100000,
+            ),
+        ])
+
+        user = fetch_user(USER1, include_stats=True, include_last_segment=True, client=self.api)
+
+        self.assertEqual([item.uuid for item in user.recent_submissions], [UUID1, UUID2])
+        first = user.recent_submissions[0]
+        self.assertEqual(first.video_id, BVID)
+        self.assertEqual(first.title, '第一个视频')
+        self.assertEqual(first.skips, 6)
+        self.assertEqual(first.status_display, '正常生效')
+        self.assertFalse(first.is_full_video)
+        self.assertFalse(first.positive)
+        second = user.recent_submissions[1]
+        self.assertEqual(second.video_id, 'BV1yy411c7mD')
+        self.assertEqual(second.category_display, '过场/开场动画')
+        self.assertEqual(second.action_label, '静音')
+        self.assertEqual(second.status_display, '已隐藏')
+        self.assertTrue(second.positive)
+        self.assertEqual(second.start_display, '00:30.000')
+        self.assertEqual(second.end_display, '00:40.000')
+        self.assertEqual(self.api.contribution_stats_calls, [
+            {'public_user_id': USER1, 'year': None},
+        ])
+        self.assertEqual(self.api.segment_info_calls, [])
+        self.assertIsNone(user.last_segment)
+
+    def test_fetch_user_falls_back_to_last_segment_when_contribution_stats_is_unavailable(self):
+        user = fetch_user(USER1, include_last_segment=True, client=self.api)
+
+        self.assertEqual(user.recent_submissions, [])
+        self.assertIsNotNone(user.last_segment)
+        self.assertEqual(user.last_segment.uuid, UUID1)
+        self.assertEqual(self.api.contribution_stats_calls, [
+            {'public_user_id': USER1, 'year': None},
+        ])
+        self.assertEqual(self.api.segment_info_calls, [UUID1])
+
+    def test_fetch_user_caps_recent_submissions_at_ten(self):
+        self.api.contribution_stats_error = None
+        items = [
+            make_submission(f'{index:08d}-1111-4111-8111-111111111111')
+            for index in range(12)
+        ]
+        self.api.contribution_stats_result = make_contribution_stats(items)
+
+        user = fetch_user(USER1, include_last_segment=True, client=self.api)
+
+        self.assertEqual(len(user.recent_submissions), 10)
+        self.assertEqual(self.api.segment_info_calls, [])
+
+    def test_fetch_user_skips_empty_or_invalid_recent_submissions(self):
+        self.api.contribution_stats_error = None
+        self.api.contribution_stats_result = make_contribution_stats([
+            None,
+            {'uuid': 'missing-video'},
+            {'videoID': 'missing-uuid'},
+            make_submission('33333333-3333-4333-8333-333333333333', 'BV1/evil'),
+            make_submission(UUID1, BVID),
+        ])
+
+        user = fetch_user(USER1, include_last_segment=True, client=self.api)
+
+        self.assertEqual([item.uuid for item in user.recent_submissions], [UUID1])
+        self.assertEqual(self.api.segment_info_calls, [])
+
+    def test_fetch_user_without_last_segment_does_not_call_contribution_stats(self):
+        fetch_user(USER1, client=self.api)
+
+        self.assertEqual(self.api.contribution_stats_calls, [])
+        self.assertEqual(self.api.segment_info_calls, [])
+
+    def test_overview_stats_fall_back_to_minutes_when_days_endpoint_fails(self):
+        self.api.total_stats_result['minutesSaved'] = 2880
+        self.api.days_saved_error = SponsorBlockApiUnavailable('days down')
+
+        tiles, error = fetch_overview_stats(client=self.api)
+
+        self.assertEqual(error, '部分平台统计暂时无法从 SponsorBlock API 获取.')
+        by_label = {tile['label']: tile['value'] for tile in tiles}
+        self.assertEqual(by_label['累计节省'], '2.00 天')
+        self.assertEqual(self.api.total_stats_calls, [True])
+
+    def test_overview_stats_ignore_missing_values(self):
+        self.api.total_stats_result = {'viewCount': 5}
+        self.api.days_saved_error = SponsorBlockApiUnavailable('days down')
+
+        tiles, error = fetch_overview_stats(client=self.api)
+
+        self.assertEqual(error, '部分平台统计暂时无法从 SponsorBlock API 获取.')
+        self.assertEqual([tile['label'] for tile in tiles], ['累计跳过'])
+        self.assertEqual(tiles[0]['value'], '5 次')
+
+    def test_overview_stats_fall_back_to_community_stats(self):
+        self.api.total_stats_error = SponsorBlockApiNotFound('legacy total missing', status_code=404)
+        self.api.days_saved_error = SponsorBlockApiNotFound('legacy days missing', status_code=404)
+        self.api.community_stats_error = None
+
+        tiles, error = fetch_overview_stats(client=self.api)
+
+        self.assertIsNone(error)
+        by_label = {tile['label']: tile['value'] for tile in tiles}
+        self.assertEqual(by_label, {
+            '今日共省': '1.00 天',
+            '今日跳过': '12,345 次',
+            '今日贡献者': '678 人',
+        })
+        self.assertEqual(self.api.community_stats_calls, [True])
+
+    def test_overview_stats_do_not_call_community_stats_when_legacy_works(self):
+        tiles, error = fetch_overview_stats(client=self.api)
+
+        self.assertIsNone(error)
+        self.assertEqual(self.api.community_stats_calls, [])
+
+    def test_friendly_api_error_mentions_status(self):
+        self.assertIn('HTTP 429', friendly_api_error(
+            SponsorBlockApiUnavailable('rate limited', status_code=429)
+        ))
+        self.assertIn('无法连接', friendly_api_error(SponsorBlockApiUnavailable('offline')))
+
+
+@override_settings(CACHES=TEST_CACHES, BSB_API_BASE_URL='https://api.example.test/api')
+class BrowserViewTests(SimpleTestCase):
+    def setUp(self):
+        cache.clear()
+        self.api = FakeApiClient()
+        self.get_client_patcher = patch('browser.views.get_client', return_value=self.api)
+        self.get_client_mock = self.get_client_patcher.start()
+        self.addCleanup(self.get_client_patcher.stop)
+        self.video_url = f'/video/{BVID}/'
+        self.uuid_url = f'/uuid/{UUID1}/'
+        self.user_url = f'/userid/{USER1}/'
+
+    # -- home ---------------------------------------------------------
+
+    def test_home_renders_search_and_overview_stats(self):
+        response = self.client.get('/')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, '快速检索')
+        self.assertContains(response, '平台概览')
+        self.assertContains(response, '累计跳过')
+        self.assertContains(response, '2,000,000 次')
+        self.assertContains(response, '12,345 人')
+        self.assertContains(response, '1,000 人')
+        self.assertContains(response, '12,345.67 天')
+        self.assertContains(response, 'https://api.example.test/api')
+        self.assertContains(response, '数据通过 SponsorBlock 兼容 API 按需获取')
+        self.assertNotContains(response, '数据更新时间')
+        self.assertEqual(self.api.total_stats_calls, [True])
+        self.assertEqual(self.api.days_saved_calls, [True])
+
+    def test_home_has_no_top_hero_and_uses_new_brand(self):
+        response = self.client.get('/')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertNotContains(response, 'home-hero')
+        self.assertNotContains(response, '查片段')
+        self.assertNotContains(response, 'BSB Browser')
+        self.assertNotContains(response, '网页版')
+        self.assertContains(response, '快速检索')
+        self.assertContains(response, 'BFD Browser')
+        self.assertContains(response, '我将闪电般空降')
+        self.assertContains(response, '我将闪电般空降 · 片段查看器')
+
+    def test_home_stats_failure_still_renders(self):
+        self.api.total_stats_error = SponsorBlockApiUnavailable('down', status_code=503)
+        self.api.days_saved_error = SponsorBlockApiUnavailable('down', status_code=503)
+
+        response = self.client.get('/')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, '快速检索')
+        self.assertContains(response, '部分平台统计暂时无法从 SponsorBlock API 获取.')
+        self.assertNotContains(response, '累计跳过')
+        self.assertEqual(self.api.community_stats_calls, [True])
+
+    def test_home_stats_fall_back_to_community_stats(self):
+        self.api.total_stats_error = SponsorBlockApiNotFound('gone', status_code=404)
+        self.api.days_saved_error = SponsorBlockApiNotFound('gone', status_code=404)
+        self.api.community_stats_error = None
+
+        response = self.client.get('/')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, '今日共省')
+        self.assertContains(response, '1.00 天')
+        self.assertContains(response, '12,345 次')
+        self.assertContains(response, '678 人')
+        self.assertNotContains(response, '部分平台统计暂时无法从 SponsorBlock API 获取.')
+        self.assertEqual(self.api.community_stats_calls, [True])
+
+    def test_home_redirects_video_ids_and_urls(self):
+        for value in (BVID, f'https://www.bilibili.com/video/{BVID}/?p=2'):
+            with self.subTest(value=value):
+                response = self.client.get('/', {'videoid': value})
+                self.assertEqual(response.status_code, 302)
+                self.assertEqual(response['Location'], self.video_url)
+        self.assertEqual(self.api.search_calls, [])
+
+    def test_home_redirects_other_search_types(self):
+        cases = (
+            ({'username': 'tester'}, '/username/tester/'),
+            ({'userid': USER1}, self.user_url),
+            ({'uuid': UUID1}, self.uuid_url),
+        )
+        for params, expected in cases:
+            with self.subTest(expected=expected):
+                response = self.client.get('/', params)
+                self.assertEqual(response.status_code, 302)
+                self.assertEqual(unquote(response['Location']), expected)
+
+    def test_home_redirects_unicode_username_with_slashes(self):
+        username = '测试 用户/abc'
+
+        response = self.client.get('/', {'username': username})
+
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(unquote(urlsplit(response['Location']).path), f'/username/{username}/')
+
+    def test_home_redirects_ids_with_slashes_locally(self):
+        cases = (
+            ({'userid': '//evil.com'}, '/userid///evil.com/'),
+            ({'userid': 'a/b'}, '/userid/a/b/'),
+            ({'uuid': 'a/b'}, '/uuid/a/b/'),
+        )
+        for params, expected in cases:
+            with self.subTest(expected=expected):
+                response = self.client.get('/', params)
+                self.assertEqual(response.status_code, 302)
+                self.assertEqual(unquote(urlsplit(response['Location']).path), expected)
+                self.assertTrue(response['Location'].startswith('/'))
+
+    def test_search_segment_non_finite_numbers_use_defaults(self):
+        segment = parse_search_segment(
+            {
+                'UUID': UUID1,
+                'votes': float('inf'),
+                'views': float('nan'),
+                'startTime': float('inf'),
+                'endTime': float('-inf'),
+            },
+            BVID,
+        )
+
+        self.assertEqual(segment.votes, 0)
+        self.assertEqual(segment.views, 0)
+        self.assertEqual(segment.start_time, 0.0)
+        self.assertEqual(segment.end_time, 0.0)
+
+    def test_home_invalid_video_link_shows_error(self):
+        response = self.client.get('/', {'videoid': 'not-a-video'})
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, '无法从输入中识别视频 ID')
+        self.assertEqual(self.api.search_calls, [])
+
+    # -- video --------------------------------------------------------
+
+    def test_video_page_renders_segment_table_and_locks(self):
+        response = self.client.get(self.video_url)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, BVID)
+        self.assertContains(response, UUID1)
+        self.assertContains(response, '测试用户')
+        self.assertContains(response, '赞助/恰饭')
+        self.assertContains(response, '⏭️')
+        self.assertContains(response, '00:12.500')
+        self.assertContains(response, '00:25.000')
+        self.assertContains(response, '2023-11-15 06:13:20')
+        self.assertContains(response, '第 1 / 3 页')
+        self.assertContains(response, '共 25 条结果')
+        self.assertContains(response, 'class="page-link" href="?page=2"')
+        self.assertContains(response, '被锁定的跳过片段')
+        self.assertContains(response, '被锁定的静音片段')
+        self.assertContains(response, '音乐: 非音乐部分')
+        self.assertContains(response, 'title="VIP 锁定"')
+        self.assertNotContains(response, '当前视频还没有片段数据')
+
+        self.assertEqual(self.api.search_calls, [
+            {'video_id': BVID, 'page': 0, 'kwargs': DEFAULT_SEARCH_KWARGS},
+        ])
+        lock_actions = sorted(tuple(call['action_types']) for call in self.api.lock_calls)
+        self.assertEqual(lock_actions, [('full',), ('mute',), ('skip',)])
+        self.assertEqual(set(self.api.user_info_calls), {USER1, USER2})
+
+    def test_video_unfiltered_page_two_reuses_page_count(self):
+        response = self.client.get(self.video_url + '?page=2')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.context['total_submissions'], 25)
+        self.assertContains(response, '第 2 / 3 页')
+        self.assertContains(response, '共 25 条结果')
+        self.assertEqual(len(self.api.search_calls), 1)
+        self.assertEqual(self.api.search_calls[0]['page'], 1)
+
+    def test_video_filters_and_pagination_are_forwarded_and_preserved(self):
+        def handler(video_id, page, kwargs):
+            if kwargs.get('categories'):
+                return make_search_payload(
+                    segments=[make_search_segment(UUID2, USER2)],
+                    count=11,
+                    page=page,
+                )
+            return make_search_payload(segments=[], count=30, page=page)
+
+        self.api.search_segments_handler = handler
+        response = self.client.get(
+            self.video_url
+            + '?minVotes=2&category=sponsor&category=intro&actionType=skip&locked=true&page=2'
+        )
+        self.assertEqual(response.status_code, 200)
+
+        self.assertEqual(len(self.api.search_calls), 2)
+        self.assertEqual(self.api.search_calls[0]['page'], 1)
+        self.assertEqual(self.api.search_calls[0]['kwargs'], {
+            'categories': ['sponsor', 'intro'],
+            'action_types': ['skip'],
+            'min_votes': 2,
+            'locked': True,
+        })
+        self.assertEqual(self.api.search_calls[1]['page'], 0)
+        self.assertEqual(self.api.search_calls[1]['kwargs'], DEFAULT_SEARCH_KWARGS)
+        self.assertContains(response, '第 2 / 2 页')
+        self.assertContains(response, '共 11 条结果')
+        self.assertContains(response, '<input type="checkbox" name="category" value="sponsor" checked>', html=True)
+        self.assertContains(response, '<input type="checkbox" name="category" value="intro" checked>', html=True)
+        self.assertContains(response, '<input type="checkbox" name="actionType" value="skip" checked>', html=True)
+        self.assertEqual(response.content.decode().count('name="category"'), len(CATEGORY_CHOICES))
+        self.assertEqual(response.content.decode().count('name="actionType"'), len(ACTION_TYPE_CHOICES))
+        self.assertNotContains(response, '<select name="category"')
+        self.assertNotContains(response, '<select name="actionType"')
+        self.assertContains(response, '<option value="true" selected>包含</option>', count=1)
+        content = html.unescape(response.content.decode())
+        self.assertIn(
+            'href="?minVotes=2&category=sponsor&category=intro&actionType=skip'
+            '&locked=true&page=1"',
+            content,
+        )
+        self.assertIn('30', content)
+
+    def test_video_invalid_filter_value_is_reported(self):
+        response = self.client.get(self.video_url + '?minVotes=abc')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, '筛选参数无效: 票数下限必须是整数.')
+        self.assertEqual(self.api.search_calls[0]['page'], 0)
+        self.assertEqual(self.api.search_calls[0]['kwargs'], DEFAULT_SEARCH_KWARGS)
+
+    def test_video_without_segments_renders_empty_state(self):
+        self.api.search_error = SponsorBlockApiNotFound('missing', status_code=404)
+        self.api.lock_error = SponsorBlockApiNotFound('no locks', status_code=404)
+
+        response = self.client.get(self.video_url)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, '当前视频还没有片段数据')
+        self.assertContains(response, '没有符合条件的片段')
+        self.assertContains(response, '第 1 / 1 页')
+        self.assertContains(response, '共 0 条结果')
+        self.assertEqual(self.api.search_calls[0]['page'], 0)
+
+    def test_video_page_renders_incomplete_row_without_crashing(self):
+        self.api.search_segments_handler = lambda video_id, page, kwargs: make_search_payload(
+            segments=[{}, make_search_segment()],
+            count=2,
+            page=page,
+        )
+
+        response = self.client.get(self.video_url)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, UUID1)
+        self.assertContains(response, '共 2 条结果')
+        self.assertContains(response, '没有符合条件的片段', count=0)
+        self.assertEqual(response.content.decode().count('class="form-control uuid"'), 1)
+
+    def test_video_api_unavailable_returns_503_page(self):
+        self.api.search_error = SponsorBlockApiUnavailable('down', status_code=503)
+
+        response = self.client.get(self.video_url)
+
+        self.assertEqual(response.status_code, 503)
+        self.assertContains(response, '请求出错 (503)', status_code=503)
+        self.assertContains(response, '无法从 SponsorBlock API 获取数据: API 暂时不可用 (HTTP 503).', status_code=503)
+
+    @override_settings(DEBUG=False)
+    def test_invalid_video_id_returns_404_without_api_call(self):
+        response = self.client.get('/video/not-a-bvid/')
 
         self.assertEqual(response.status_code, 404)
         self.assertContains(
             response,
-            "Whatever you just tried to look for couldn't be found",
+            '未找到你要查找的内容, 请检查输入的 ID 或链接是否正确.',
             status_code=404,
         )
+        self.get_client_mock.assert_not_called()
 
-    @override_settings(
-        DEBUG=False,
-        CACHES={'default': {'BACKEND': 'django.core.cache.backends.locmem.LocMemCache'}},
-    )
-    def test_missing_route_uses_404_handler(self):
-        with patch('browser.views.updated', return_value='2026-04-06 00:00:00'):
-            response = self.client.get('/definitely-missing/')
+    # -- uuid ---------------------------------------------------------
+
+    def test_uuid_page_renders_segment_submitter_and_sibling_table(self):
+        response = self.client.get(self.uuid_url)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, UUID1)
+        self.assertContains(response, BVID)
+        self.assertContains(response, '片段信息')
+        self.assertContains(response, '提交者')
+        self.assertContains(response, 'Chrome/1.0')
+        self.assertContains(response, '测试用户')
+        self.assertContains(response, '00:12.500')
+        self.assertContains(response, '10:00')
+        self.assertContains(response, '第 1 / 3 页')
+        self.assertEqual(self.api.segment_info_calls, [UUID1])
+        self.assertIn(USER1, self.api.user_info_calls)
+
+    def test_uuid_page_renders_when_submitter_lookup_fails(self):
+        self.api.user_info_error = SponsorBlockApiUnavailable('down')
+
+        response = self.client.get(self.uuid_url)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, '未获取到该用户的详细资料')
+        self.assertContains(response, UUID1)
+        self.assertContains(response, '提交者')
+
+    @override_settings(DEBUG=False)
+    def test_missing_segment_returns_404(self):
+        self.api.segment_info_error = SponsorBlockApiNotFound('missing', status_code=404)
+
+        response = self.client.get(self.uuid_url)
+
+        self.assertEqual(response.status_code, 404)
+        self.assertContains(response, '404 · 页面未找到', status_code=404)
+
+    def test_uuid_page_incomplete_segment_info_returns_error_page(self):
+        self.api.segment_infos[UUID1] = {'UUID': UUID1, 'videoID': BVID}
+
+        response = self.client.get(self.uuid_url)
+
+        self.assertEqual(response.status_code, 503)
+        self.assertContains(response, '请求出错 (503)', status_code=503)
+
+    def test_uuid_sibling_search_failure_returns_error_page(self):
+        self.api.search_error = SponsorBlockApiUnavailable('down', status_code=503)
+
+        response = self.client.get(self.uuid_url)
+
+        self.assertEqual(response.status_code, 503)
+        self.assertContains(response, '请求出错 (503)', status_code=503)
+
+    # -- user id ------------------------------------------------------
+
+    def test_user_page_renders_stats_breakdowns_warnings_and_last_segment(self):
+        response = self.client.get(self.user_url)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, USER1)
+        self.assertContains(response, '测试用户')
+        self.assertContains(response, '总提交')
+        self.assertContains(response, '被隐藏')
+        self.assertContains(response, '12.5 分钟')
+        self.assertContains(response, '生效警告')
+        self.assertContains(response, '警告原因')
+        self.assertContains(response, '分类统计')
+        self.assertContains(response, '赞助/恰饭')
+        self.assertContains(response, '过场/开场动画')
+        self.assertContains(response, 'unknown_key')
+        self.assertContains(response, '操作类型统计')
+        self.assertContains(response, '跳过')
+        self.assertContains(response, '静音')
+        self.assertContains(response, '最近提交的片段')
+        self.assertContains(response, UUID1)
+        self.assertEqual(len(self.api.user_stats_calls), 1)
+        self.assertEqual(self.api.user_stats_calls[0]['public_user_id'], USER1)
+        self.assertTrue(self.api.user_stats_calls[0]['fetch_category_stats'])
+        self.assertTrue(self.api.user_stats_calls[0]['fetch_action_type_stats'])
+        self.assertIn(UUID1, self.api.segment_info_calls)
+
+    def test_user_page_renders_recent_submissions_from_contribution_stats(self):
+        self.api.contribution_stats_error = None
+        self.api.contribution_stats_result = make_contribution_stats([
+            make_submission(UUID1, BVID, title='第一个视频', positive='false'),
+            make_submission(
+                UUID2,
+                'BV1yy411c7mD',
+                title='第二个视频',
+                category='intro',
+                actionType='mute',
+                startTime=30.0,
+                endTime=40.0,
+                status='hidden',
+                positive=True,
+            ),
+        ])
+
+        response = self.client.get(self.user_url)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, '最近提交的片段')
+        self.assertContains(response, '共 2 条')
+        self.assertContains(response, '第一个视频')
+        self.assertContains(response, '第二个视频')
+        self.assertContains(response, UUID1)
+        self.assertContains(response, UUID2)
+        self.assertContains(response, '已隐藏')
+        self.assertContains(response, '获得好评')
+        self.assertContains(response, '非完整历史')
+        self.assertNotContains(response, '票数 / 观看')
+        self.assertEqual(self.api.contribution_stats_calls, [
+            {'public_user_id': USER1, 'year': None},
+        ])
+        self.assertEqual(self.api.segment_info_calls, [])
+
+    def test_user_page_falls_back_to_last_segment_when_recent_list_is_empty(self):
+        self.api.contribution_stats_error = None
+        self.api.contribution_stats_result = make_contribution_stats([])
+
+        response = self.client.get(self.user_url)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, '最近提交的片段')
+        self.assertContains(response, UUID1)
+        self.assertContains(response, '票数 / 观看')
+        self.assertNotContains(response, '非完整历史')
+        self.assertEqual(self.api.segment_info_calls, [UUID1])
+
+    def test_user_page_renders_malformed_last_segment_video_id_as_text(self):
+        self.api.segment_infos[UUID1] = make_info_segment(videoID='BV1/evil')
+
+        response = self.client.get(self.user_url)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'BV1/evil')
+        self.assertNotContains(response, 'href="/video/BV1/evil/"')
+        self.assertNotContains(response, 'href="/video/BV1/evil"')
+
+    def test_uuid_page_renders_malformed_video_id_as_text(self):
+        self.api.segment_infos[UUID1] = make_info_segment(videoID='BV1/evil')
+
+        response = self.client.get(self.uuid_url)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'BV1/evil')
+        self.assertNotContains(response, 'href="/video/BV1/evil/"')
+
+    def test_user_page_survives_user_stats_failure(self):
+        self.api.user_stats_error = SponsorBlockApiUnavailable('stats down')
+
+        response = self.client.get(self.user_url)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, USER1)
+        self.assertContains(response, '最近提交的片段')
+        self.assertNotContains(response, '分类统计')
+
+    @override_settings(DEBUG=False)
+    def test_missing_user_returns_404(self):
+        self.api.user_info_error = SponsorBlockApiNotFound('missing', status_code=404)
+
+        response = self.client.get(self.user_url)
+
+        self.assertEqual(response.status_code, 404)
+        self.assertContains(response, '404 · 页面未找到', status_code=404)
+
+    # -- username -----------------------------------------------------
+
+    def test_username_page_lists_matching_users(self):
+        self.api.search_users_result = [
+            {'userName': '测试用户', 'userID': USER1},
+            {'userName': '测试用户', 'userID': USER2},
+        ]
+        response = self.client.get(reverse('username', args=['tester']))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, '匹配用户数')
+        self.assertContains(response, USER1)
+        self.assertContains(response, USER2)
+        self.assertContains(response, '总提交 10')
+        self.assertContains(response, '总跳过数 300')
+        self.assertEqual(self.api.search_users_calls, [{'username': 'tester', 'exact': True}])
+
+    def test_username_search_with_unicode_path_is_forwarded(self):
+        response = self.client.get(reverse('username', args=['测试用户']))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(self.api.search_users_calls, [{'username': '测试用户', 'exact': True}])
+
+    @override_settings(DEBUG=False)
+    def test_username_no_matches_returns_404(self):
+        self.api.search_users_result = []
+
+        response = self.client.get(reverse('username', args=['nobody']))
+
+        self.assertEqual(response.status_code, 404)
+        self.assertContains(response, '404 · 页面未找到', status_code=404)
+
+    @override_settings(DEBUG=False)
+    def test_username_search_not_found_returns_404(self):
+        self.api.search_users_error = SponsorBlockApiNotFound('missing', status_code=404)
+
+        response = self.client.get(reverse('username', args=['nobody']))
 
         self.assertEqual(response.status_code, 404)
 
+    def test_username_search_bad_request_returns_400_page(self):
+        self.api.search_users_error = SponsorBlockApiBadRequest('bad username', status_code=400)
 
-class UpdatedTimestampTests(SimpleTestCase):
-    @patch('browser.views.Config.objects.filter')
-    def test_missing_updated_value_has_fallback(self, filter_mock):
-        filter_mock.return_value.values_list.return_value.first.return_value = None
+        response = self.client.get(reverse('username', args=['ab']))
 
-        self.assertEqual(updated(), '更新时间未知')
+        self.assertEqual(response.status_code, 400)
+        self.assertContains(response, '请求出错 (400)', status_code=400)
+        self.assertContains(response, 'API 拒绝了请求', status_code=400)
 
-    @patch('browser.views.Config.objects.filter')
-    def test_invalid_updated_value_has_fallback(self, filter_mock):
-        filter_mock.return_value.values_list.return_value.first.return_value = 'invalid'
+    # -- error pages --------------------------------------------------
 
-        self.assertEqual(updated(), '更新时间未知')
+    @override_settings(DEBUG=False)
+    def test_missing_route_uses_404_handler(self):
+        response = self.client.get('/definitely-missing/')
+
+        self.assertEqual(response.status_code, 404)
+        self.assertContains(
+            response,
+            '未找到你要查找的内容, 请检查输入的 ID 或链接是否正确.',
+            status_code=404,
+        )
+        self.assertContains(response, '404 · 页面未找到', status_code=404)
+
+    def test_500_page_renders(self):
+        request = RequestFactory().get('/')
+        response = view_500(request)
+
+        self.assertEqual(response.status_code, 500)
+        self.assertContains(response, '页面暂时无法处理该请求', status_code=500)
+        self.assertContains(response, '请求出错 (500)', status_code=500)
+
+    def test_project_runs_without_a_database(self):
+        # Django swaps the empty DATABASES dict for its dummy backend during tests.
+        self.assertEqual(settings.DATABASES['default']['ENGINE'], 'django.db.backends.dummy')
+        self.assertEqual(settings.DATABASES['default']['NAME'], '')
+
+
+class ApiBaseUrlTests(SimpleTestCase):
+    def test_accepts_origin_and_explicit_api_base(self):
+        cases = {
+            'https://bsb.prts.cc': 'https://bsb.prts.cc/api',
+            'https://bsb.prts.cc/': 'https://bsb.prts.cc/api',
+            '  https://BSB.prts.cc/  ': 'https://bsb.prts.cc/api',
+            'https://bsb.prts.cc/api': 'https://bsb.prts.cc/api',
+            'https://bsb.prts.cc/api/': 'https://bsb.prts.cc/api',
+            'http://127.0.0.1:8796': 'http://127.0.0.1:8796/api',
+            'https://example.test/custom/api': 'https://example.test/custom/api',
+            'https://example.test/custom/api/': 'https://example.test/custom/api',
+            'http://[::1]:8796': 'http://[::1]:8796/api',
+            'https://example.test/a%20b/api': 'https://example.test/a%20b/api',
+        }
+        for raw, expected in cases.items():
+            with self.subTest(raw=raw):
+                self.assertEqual(normalize_api_base(raw), expected)
+                self.assertEqual(validate_api_base(raw), '')
+
+    def test_rejects_unsafe_or_malformed_addresses(self):
+        invalid = (
+            '',
+            '  ',
+            'bsb.prts.cc',
+            'ftp://bsb.prts.cc/api',
+            'javascript:alert(1)',
+            'https://user:pass@example.test/api',
+            'https://example.test/api?x=1',
+            'https://example.test/api#frag',
+            'https://example.test/a b/api',
+            'https://example.test:bad/api',
+            'https:///api',
+            'https://例子.测试/api',
+            'http://127.0.0.1:8796/中文/api',
+            'https://example.test/a;b/api',
+            'https://example.test/a,b/api',
+            'https://example.test/a"b/api',
+            r'https://example.test/a\b/api',
+            'https://example.test/a=b/api',
+            'https://example.test/a+b/api',
+            None,
+            123,
+            'https://example.test/' + 'a' * 2050,
+            # Exactly 2048 characters, but appending /api would exceed the limit.
+            'https://' + 'a' * 2035 + '.test',
+        )
+        for raw in invalid:
+            with self.subTest(raw=raw):
+                self.assertIsNone(normalize_api_base(raw))
+                self.assertNotEqual(validate_api_base(raw), '')
+        self.assertEqual(
+            validate_api_base('https://example.test'),
+            '',
+        )
+
+    def test_state_uses_valid_cookie_and_reports_custom(self):
+        request = RequestFactory().get('/')
+        request.COOKIES = {API_COOKIE_NAME: 'https://custom.example.test'}
+        with self.settings(BSB_API_BASE_URL='https://default.example.test/api'):
+            state = get_api_base_state(request)
+
+        self.assertEqual(state['api_base_url'], 'https://custom.example.test/api')
+        self.assertEqual(state['default_api_base_url'], 'https://default.example.test/api')
+        self.assertTrue(state['api_base_is_custom'])
+        self.assertTrue(state['api_base_custom_allowed'])
+        self.assertFalse(state['api_base_cookie_invalid'])
+
+    def test_invalid_cookie_falls_back_to_default(self):
+        request = RequestFactory().get('/')
+        request.COOKIES = {API_COOKIE_NAME: 'javascript:alert(1)'}
+        with self.settings(BSB_API_BASE_URL='https://default.example.test/api'):
+            state = get_api_base_state(request)
+
+        self.assertEqual(state['api_base_url'], 'https://default.example.test/api')
+        self.assertFalse(state['api_base_is_custom'])
+        self.assertTrue(state['api_base_cookie_invalid'])
+
+    def test_cookie_matching_default_is_not_marked_custom(self):
+        request = RequestFactory().get('/')
+        request.COOKIES = {API_COOKIE_NAME: 'https://default.example.test/api'}
+        with self.settings(BSB_API_BASE_URL='https://default.example.test/api'):
+            state = get_api_base_state(request)
+
+        self.assertEqual(state['api_base_url'], 'https://default.example.test/api')
+        self.assertFalse(state['api_base_is_custom'])
+        self.assertFalse(state['api_base_cookie_invalid'])
+
+    def test_disabled_override_ignores_cookie(self):
+        request = RequestFactory().get('/')
+        request.COOKIES = {API_COOKIE_NAME: 'https://custom.example.test'}
+        with self.settings(
+            BSB_API_BASE_URL='https://default.example.test/api',
+            BSB_ALLOW_CUSTOM_API_BASE=False,
+        ):
+            state = get_api_base_state(request)
+
+        self.assertEqual(state['api_base_url'], 'https://default.example.test/api')
+        self.assertFalse(state['api_base_is_custom'])
+        self.assertFalse(state['api_base_custom_allowed'])
+
+    def test_no_default_without_cookie_needs_first_use_setup(self):
+        request = RequestFactory().get('/')
+        with self.settings(BSB_API_BASE_URL=''):
+            state = get_api_base_state(request)
+
+        self.assertEqual(state['api_base_url'], '')
+        self.assertEqual(state['default_api_base_url'], '')
+        self.assertFalse(state['api_base_is_custom'])
+        self.assertFalse(state['api_base_cookie_invalid'])
+        self.assertFalse(state['api_base_configured'])
+        self.assertTrue(state['api_base_setup_required'])
+        self.assertFalse(state['api_base_unavailable'])
+
+    def test_no_default_uses_valid_cookie_as_custom(self):
+        request = RequestFactory().get('/')
+        request.COOKIES = {API_COOKIE_NAME: 'https://custom.example.test'}
+        with self.settings(BSB_API_BASE_URL=''):
+            state = get_api_base_state(request)
+
+        self.assertEqual(state['api_base_url'], 'https://custom.example.test/api')
+        self.assertEqual(state['default_api_base_url'], '')
+        self.assertTrue(state['api_base_is_custom'])
+        self.assertFalse(state['api_base_cookie_invalid'])
+        self.assertTrue(state['api_base_configured'])
+        self.assertFalse(state['api_base_setup_required'])
+        self.assertFalse(state['api_base_unavailable'])
+
+    def test_no_default_invalid_cookie_needs_setup(self):
+        request = RequestFactory().get('/')
+        request.COOKIES = {API_COOKIE_NAME: 'javascript:alert(1)'}
+        with self.settings(BSB_API_BASE_URL=''):
+            state = get_api_base_state(request)
+
+        self.assertEqual(state['api_base_url'], '')
+        self.assertFalse(state['api_base_is_custom'])
+        self.assertTrue(state['api_base_cookie_invalid'])
+        self.assertFalse(state['api_base_configured'])
+        self.assertTrue(state['api_base_setup_required'])
+
+    def test_no_default_with_disabled_override_is_unavailable(self):
+        request = RequestFactory().get('/')
+        request.COOKIES = {API_COOKIE_NAME: 'https://custom.example.test'}
+        with self.settings(BSB_API_BASE_URL='', BSB_ALLOW_CUSTOM_API_BASE=False):
+            state = get_api_base_state(request)
+
+        self.assertEqual(state['api_base_url'], '')
+        self.assertFalse(state['api_base_is_custom'])
+        self.assertFalse(state['api_base_custom_allowed'])
+        self.assertFalse(state['api_base_configured'])
+        self.assertFalse(state['api_base_setup_required'])
+        self.assertTrue(state['api_base_unavailable'])
+
+
+@override_settings(CACHES=TEST_CACHES, BSB_API_BASE_URL='https://api.example.test/api')
+class ApiSettingsViewTests(SimpleTestCase):
+    def setUp(self):
+        cache.clear()
+        self.api = FakeApiClient()
+        self.get_client_patcher = patch('browser.views.get_client', return_value=self.api)
+        self.get_client = self.get_client_patcher.start()
+        self.addCleanup(self.get_client_patcher.stop)
+
+    def test_settings_page_renders_with_effective_and_default_base(self):
+        response = self.client.get(reverse('api_settings'))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.context['api_base_input'], 'https://api.example.test/api')
+        self.assertEqual(response.context['default_api_base_url'], 'https://api.example.test/api')
+        self.assertFalse(response.context['api_base_is_custom'])
+        self.assertTrue(response.context['api_base_custom_allowed'])
+        self.assertEqual(response.context['api_base_error'], '')
+        self.assertContains(response, 'API')
+        self.assertNotContains(response, 'settings-hero')
+        self.assertNotContains(response, 'page-section glass glow-border hero-section')
+        self.assertNotContains(response, 'settings-page-title')
+        self.assertNotContains(response, '本浏览器设置')
+        self.assertNotContains(response, 'preset-item')
+        self.assertNotContains(response, '填入地址')
+
+    def test_preset_query_is_ignored_and_no_presets_are_offered(self):
+        response = self.client.get(reverse('api_settings'), {'preset': 'https://bsb.prts.cc/api'})
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.context['api_base_input'], 'https://api.example.test/api')
+        self.assertNotIn(API_COOKIE_NAME, response.cookies)
+        self.assertEqual(self.api.search_calls, [])
+        self.assertNotContains(response, 'preset-item')
+        self.assertNotContains(response, '填入地址')
+        self.assertNotContains(response, 'https://bsb.prts.cc/api')
+
+    def test_save_origin_sets_http_only_cookie_and_uses_it(self):
+        response = self.client.post(
+            reverse('api_settings'),
+            {'action': 'save', 'api_base': 'https://custom.example.test'},
+        )
+
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response['Location'], reverse('api_settings') + '?saved=1')
+        cookie = response.cookies[API_COOKIE_NAME]
+        self.assertEqual(cookie.value, 'https://custom.example.test/api')
+        self.assertTrue(cookie['httponly'])
+        self.assertEqual(cookie['samesite'], 'Lax')
+        self.assertEqual(cookie['path'], '/')
+
+        page = self.client.get(reverse('api_settings'), {'saved': '1'})
+        self.assertEqual(page.status_code, 200)
+        self.assertEqual(page.context['api_base_url'], 'https://custom.example.test/api')
+        self.assertTrue(page.context['api_base_is_custom'])
+        self.assertEqual(page.context['api_base_input'], 'https://custom.example.test/api')
+        self.assertEqual(page.context['api_base_saved_message'], 'API 地址已保存.')
+
+    def test_cookie_is_secure_on_https(self):
+        response = self.client.post(
+            reverse('api_settings'),
+            {'action': 'save', 'api_base': 'https://custom.example.test'},
+            secure=True,
+        )
+
+        self.assertEqual(response.status_code, 302)
+        self.assertTrue(response.cookies[API_COOKIE_NAME]['secure'])
+        self.assertTrue(response.cookies[API_COOKIE_NAME]['httponly'])
+
+    def test_saved_cookie_is_used_for_requests_and_footer(self):
+        self.client.cookies[API_COOKIE_NAME] = 'https://custom.example.test/api'
+        response = self.client.get('/')
+
+        self.assertEqual(response.status_code, 200)
+        self.get_client.assert_called_with(base_url='https://custom.example.test/api')
+        self.assertEqual(response.context['api_base_url'], 'https://custom.example.test/api')
+        self.assertTrue(response.context['api_base_is_custom'])
+        self.assertContains(response, 'https://custom.example.test/api')
+
+    def test_page_cache_varies_by_cookie_and_base(self):
+        first = self.client.get('/')
+        self.assertEqual(first.status_code, 200)
+        self.get_client.assert_called_with(base_url='https://api.example.test/api')
+        self.assertIn('Cookie', first['Vary'])
+        self.assertNotIn('https://custom.example.test/api', first.content.decode())
+
+        self.get_client.reset_mock()
+        self.client.cookies[API_COOKIE_NAME] = 'https://custom.example.test/api'
+        second = self.client.get('/')
+
+        self.assertEqual(second.status_code, 200)
+        self.get_client.assert_called_with(base_url='https://custom.example.test/api')
+        self.assertContains(second, 'https://custom.example.test/api')
+        self.assertEqual(second.context['api_base_url'], 'https://custom.example.test/api')
+
+    def test_saving_default_url_clears_override(self):
+        self.client.cookies[API_COOKIE_NAME] = 'https://custom.example.test/api'
+
+        response = self.client.post(
+            reverse('api_settings'),
+            {'action': 'save', 'api_base': 'https://api.example.test/api'},
+        )
+
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response.cookies[API_COOKIE_NAME].value, '')
+        self.client.get('/')
+        self.get_client.assert_called_with(base_url='https://api.example.test/api')
+
+    def test_invalid_input_renders_error_without_setting_cookie(self):
+        for raw in (
+            '',
+            'ftp://bad.example.test',
+            'https://user:pass@example.test',
+            'https://example.test?x=1',
+            'http://127.0.0.1:8796/中文/api',
+            'https://example.test/a;b/api',
+        ):
+            with self.subTest(raw=raw):
+                cache.clear()
+                response = self.client.post(
+                    reverse('api_settings'),
+                    {'action': 'save', 'api_base': raw},
+                )
+                self.assertEqual(response.status_code, 200)
+                self.assertNotEqual(response.context['api_base_error'], '')
+                self.assertEqual(response.context['api_base_input'], raw.strip())
+                self.assertNotIn(API_COOKIE_NAME, response.cookies)
+        self.get_client.assert_not_called()
+
+    def test_reset_removes_cookie(self):
+        self.client.cookies[API_COOKIE_NAME] = 'https://custom.example.test/api'
+
+        response = self.client.post(reverse('api_settings'), {'action': 'reset'})
+
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response['Location'], reverse('api_settings') + '?saved=reset')
+        self.assertEqual(response.cookies[API_COOKIE_NAME].value, '')
+        self.client.get('/')
+        self.get_client.assert_called_with(base_url='https://api.example.test/api')
+
+    @override_settings(BSB_ALLOW_CUSTOM_API_BASE=False)
+    def test_disabled_override_rejects_save_and_ignores_cookie(self):
+        page = self.client.get(reverse('api_settings'))
+        self.assertEqual(page.status_code, 200)
+        self.assertFalse(page.context['api_base_custom_allowed'])
+
+        response = self.client.post(
+            reverse('api_settings'),
+            {'action': 'save', 'api_base': 'https://custom.example.test'},
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertIn('已禁用', response.context['api_base_error'])
+        self.assertNotIn(API_COOKIE_NAME, response.cookies)
+
+        self.client.cookies[API_COOKIE_NAME] = 'https://custom.example.test/api'
+        self.client.get('/')
+        self.get_client.assert_called_with(base_url='https://api.example.test/api')
+
+    @override_settings(BSB_ALLOW_CUSTOM_API_BASE=False)
+    def test_reset_still_works_when_override_is_disabled(self):
+        response = self.client.post(reverse('api_settings'), {'action': 'reset'})
+
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response.cookies[API_COOKIE_NAME].value, '')
+
+    def test_post_requires_csrf_token(self):
+        client = Client(enforce_csrf_checks=True)
+        page = client.get(reverse('api_settings'))
+        self.assertEqual(page.status_code, 200)
+        token = page.context['csrf_token']
+
+        rejected = client.post(
+            reverse('api_settings'),
+            {'action': 'save', 'api_base': 'https://custom.example.test'},
+        )
+        self.assertEqual(rejected.status_code, 403)
+
+        accepted = client.post(
+            reverse('api_settings'),
+            {'action': 'save', 'api_base': 'https://custom.example.test', 'csrfmiddlewaretoken': token},
+        )
+        self.assertEqual(accepted.status_code, 302)
+        self.assertEqual(accepted.cookies[API_COOKIE_NAME].value, 'https://custom.example.test/api')
+
+
+@override_settings(CACHES=TEST_CACHES, BSB_API_BASE_URL='')
+class FirstUseSetupTests(SimpleTestCase):
+    def setUp(self):
+        cache.clear()
+        self.api = FakeApiClient()
+        self.get_client_patcher = patch('browser.views.get_client', return_value=self.api)
+        self.get_client = self.get_client_patcher.start()
+        self.addCleanup(self.get_client_patcher.stop)
+
+    def _redirect_params(self, response):
+        self.assertEqual(response.status_code, 302)
+        location = urlsplit(response['Location'])
+        self.assertEqual(location.path, reverse('api_settings'))
+        return parse_qs(location.query)
+
+    def test_pages_redirect_to_setup_and_remember_next(self):
+        cases = (
+            ('/', '/'),
+            (f'/video/{BVID}/', f'/video/{BVID}/'),
+            (f'/uuid/{UUID1}/', f'/uuid/{UUID1}/'),
+            (f'/userid/{USER1}/', f'/userid/{USER1}/'),
+            ('/username/tester/', '/username/tester/'),
+        )
+        for path, next_path in cases:
+            with self.subTest(path=path):
+                cache.clear()
+                response = self.client.get(path)
+                params = self._redirect_params(response)
+                self.assertEqual(params.get('setup'), ['1'])
+                self.assertEqual(params.get('next'), [next_path])
+        self.get_client.assert_not_called()
+
+    def test_home_search_keeps_query_in_next(self):
+        response = self.client.get('/', {'videoid': BVID})
+        params = self._redirect_params(response)
+
+        self.assertEqual(params.get('setup'), ['1'])
+        self.assertEqual(params.get('next'), [f'/?videoid={BVID}'])
+        self.get_client.assert_not_called()
+
+    def test_first_use_settings_page_is_empty_and_requires_entry(self):
+        response = self.client.get(reverse('api_settings'), {'setup': '1', 'next': '/'})
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.context['api_base_url'], '')
+        self.assertEqual(response.context['default_api_base_url'], '')
+        self.assertEqual(response.context['api_base_input'], '')
+        self.assertEqual(response.context['api_base_next'], '/')
+        self.assertFalse(response.context['api_base_configured'])
+        self.assertTrue(response.context['api_base_setup_required'])
+        self.assertContains(response, '首次使用需要先填写 API 接口')
+        self.assertContains(response, '本站没有内置默认 API')
+        self.assertContains(response, '尚未配置 API 接口')
+        self.assertContains(response, '填写 API 地址')
+        self.assertContains(response, 'name="next" value="/"')
+        self.assertContains(response, '需要自己提供 API 地址')
+        self.assertNotContains(response, 'preset-item')
+        self.assertNotContains(response, '填入地址')
+        self.assertNotContains(response, 'https://bsb.prts.cc/api')
+        self.assertNotContains(response, 'https://bsb.mugendaimewtype.com/api')
+        self.assertNotContains(response, 'settings-hero')
+        self.assertNotContains(response, 'page-section glass glow-border hero-section')
+        self.assertNotContains(response, 'settings-page-title')
+        self.assertNotContains(response, '首次使用设置')
+        self.get_client.assert_not_called()
+
+    def test_save_from_first_use_redirects_to_next_and_unlocks_site(self):
+        page = self.client.get(reverse('api_settings'), {'setup': '1', 'next': '/'})
+        self.assertEqual(page.status_code, 200)
+
+        response = self.client.post(
+            reverse('api_settings'),
+            {'action': 'save', 'api_base': 'https://first.example.test', 'next': '/'},
+        )
+
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response['Location'], '/')
+        self.assertEqual(response.cookies[API_COOKIE_NAME].value, 'https://first.example.test/api')
+        self.assertIn('Vary', response)
+
+        cache.clear()
+        home = self.client.get('/')
+        self.assertEqual(home.status_code, 200)
+        self.get_client.assert_called_with(base_url='https://first.example.test/api')
+        self.assertEqual(home.context['api_base_url'], 'https://first.example.test/api')
+        self.assertTrue(home.context['api_base_is_custom'])
+        self.assertContains(home, '快速检索')
+        self.assertContains(home, 'https://first.example.test/api')
+
+    def test_save_ignores_unsafe_next_values(self):
+        for next_value in (
+            'https://evil.example.test/',
+            '//evil.example.test/',
+            '/settings/api/',
+            '/settings/api/?x=1',
+            '/\\evil',
+        ):
+            with self.subTest(next_value=next_value):
+                cache.clear()
+                self.client.cookies.clear()
+                response = self.client.post(
+                    reverse('api_settings'),
+                    {
+                        'action': 'save',
+                        'api_base': 'https://first.example.test',
+                        'next': next_value,
+                    },
+                )
+                self.assertEqual(response.status_code, 302)
+                self.assertEqual(response['Location'], reverse('api_settings') + '?saved=1')
+
+    def test_invalid_save_preserves_next_and_shows_error(self):
+        response = self.client.post(
+            reverse('api_settings'),
+            {'action': 'save', 'api_base': 'ftp://bad.example.test', 'next': f'/video/{BVID}/'},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.context['api_base_next'], f'/video/{BVID}/')
+        self.assertEqual(response.context['api_base_input'], 'ftp://bad.example.test')
+        self.assertNotEqual(response.context['api_base_error'], '')
+        self.assertNotIn(API_COOKIE_NAME, response.cookies)
+        self.assertContains(response, f'name="next" value="/video/{BVID}/"')
+        self.get_client.assert_not_called()
+
+    def test_reset_without_default_clears_cookie_and_returns_to_setup(self):
+        self.client.cookies[API_COOKIE_NAME] = 'https://custom.example.test/api'
+
+        response = self.client.post(reverse('api_settings'), {'action': 'reset'})
+
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response['Location'], reverse('api_settings') + '?saved=reset')
+        self.assertEqual(response.cookies[API_COOKIE_NAME].value, '')
+
+        page = self.client.get(reverse('api_settings'), {'saved': 'reset'})
+        self.assertEqual(page.status_code, 200)
+        self.assertEqual(page.context['api_base_url'], '')
+        self.assertEqual(page.context['api_base_saved_message'], '已清除当前 API 地址, 请重新填写.')
+        self.assertContains(page, '首次使用需要先填写 API 接口')
+        self.assertNotContains(page, '恢复默认')
+        self.assertContains(page, '清除地址')
+
+    def test_invalid_cookie_without_default_prompts_setup(self):
+        self.client.cookies[API_COOKIE_NAME] = 'javascript:alert(1)'
+
+        home = self.client.get('/')
+        params = self._redirect_params(home)
+        self.assertEqual(params.get('next'), ['/'])
+
+        page = self.client.get(reverse('api_settings'))
+        self.assertEqual(page.status_code, 200)
+        self.assertEqual(page.context['api_base_error'], '保存的 API 地址无效, 请重新填写.')
+        self.assertTrue(page.context['api_base_cookie_invalid'])
+        self.assertEqual(page.context['api_base_url'], '')
+        self.assertContains(page, '首次使用需要先填写 API 接口')
+
+    def test_cookie_allows_access_without_site_default(self):
+        self.client.cookies[API_COOKIE_NAME] = 'https://saved.example.test/api'
+
+        response = self.client.get('/')
+
+        self.assertEqual(response.status_code, 200)
+        self.get_client.assert_called_with(base_url='https://saved.example.test/api')
+        self.assertEqual(response.context['api_base_url'], 'https://saved.example.test/api')
+        self.assertEqual(response.context['default_api_base_url'], '')
+        self.assertTrue(response.context['api_base_is_custom'])
+
+    @override_settings(BSB_ALLOW_CUSTOM_API_BASE=False)
+    def test_custom_disabled_without_default_shows_unavailable_settings(self):
+        home = self.client.get('/')
+        params = self._redirect_params(home)
+        self.assertEqual(params.get('setup'), ['1'])
+        self.assertEqual(params.get('next'), ['/'])
+
+        page = self.client.get(reverse('api_settings'), {'setup': '1', 'next': '/'})
+        self.assertEqual(page.status_code, 200)
+        self.assertFalse(page.context['api_base_custom_allowed'])
+        self.assertTrue(page.context['api_base_unavailable'])
+        self.assertFalse(page.context['api_base_setup_required'])
+        self.assertContains(page, '站点暂时无法使用')
+        self.assertContains(page, '未设置默认 API 地址')
+        self.assertNotContains(page, '首次使用需要先填写 API 接口')
+        self.assertContains(page, 'disabled')
+        self.get_client.assert_not_called()
+
+    def test_stats_api_without_api_returns_503(self):
+        response = self.client.get('/api/getTotalStats')
+
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(response.json(), {'error': 'API Not Configured'})
+        self.get_client.assert_not_called()

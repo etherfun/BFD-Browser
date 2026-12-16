@@ -1,22 +1,27 @@
+{# SPDX-License-Identifier: AGPL-3.0-or-later #}
+{# Compact user summary. Expects `user` (User dataclass). #}
 <div class="user-stats user-stats--zh">
     <div class="user-stat-tile">
         <div class="user-stat-label">用户名</div>
-        <div class="user-stat-value">{% if username %}<a href="/username/{{ username|urlencode }}/">{{ username }}</a>{% else %}—{% endif %}{% if vip %}<span title="该用户为 VIP" class="badge bg-secondary ms-1">👑</span>{% endif %}</div>
+        <div class="user-stat-value">
+            {% if user.has_custom_username %}<a href="{% url 'username' user.user_name %}">{{ user.user_name }}</a>{% else %}—{% endif %}
+            {% if user.vip %}<span title="该用户为 VIP" class="ms-1">👑</span>{% endif %}
+        </div>
     </div>
     <div class="user-stat-tile">
-        <div class="user-stat-label">提交数量</div>
-        <div class="user-stat-value">{{ user_submissions }}</div>
+        <div class="user-stat-label">总提交</div>
+        <div class="user-stat-value">{{ user.segment_count }}</div>
     </div>
     <div class="user-stat-tile">
-        <div class="user-stat-label">被忽略的提交{% include "browser/snippets/stat_info_icon.html" with info_title="不会推送给用户、且不计入「忽略」的片段数" %}</div>
-        <div class="user-stat-value">{{ user_ignored }} ({{ percent_ignored }}%) + {{ user_hidden }}</div>
+        <div class="user-stat-label">总跳过数</div>
+        <div class="user-stat-value">{{ user.view_count }}</div>
     </div>
     <div class="user-stat-tile">
-        <div class="user-stat-label">观看</div>
-        <div class="user-stat-value">{{ views }}</div>
+        <div class="user-stat-label">节省时间</div>
+        <div class="user-stat-value">{{ user.minutes_saved|floatformat:1 }} 分钟</div>
     </div>
     <div class="user-stat-tile">
-        <div class="user-stat-label">被忽略的观看</div>
-        <div class="user-stat-value">{{ ignored_views }} ({{ percent_ignored_views }}%)</div>
+        <div class="user-stat-label">用户 ID</div>
+        <div class="user-stat-value"><a href="{% url 'userid' user.user_id %}">{{ user.user_id }}</a></div>
     </div>
 </div>

@@ -1,136 +1,166 @@
 {# SPDX-License-Identifier: AGPL-3.0-or-later #}
 {% extends "browser/base.html" %}
-{% load browser_extras %}
 {% block head %}
-    <title>{{ uuid.uuid }} | BSB Browser</title>
-    <style>
-        .uuid-hero .hero-title {
-            margin: 0 0 8px;
-        }
-        /* 片段信息：与视频/用户统计卡一致，每行最多两列；长字段占满一行 */
+<title>{{ segment.uuid }} | BFD Browser</title>
+<style>
+    .uuid-hero .hero-title {
+        margin: 0 0 8px;
+    }
+    /* 片段信息: 每行最多两列, 长字段占满一行 */
+    .user-stats.uuid-segment-stats {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .user-stats.uuid-segment-stats .user-stat-label {
+        text-transform: none;
+        letter-spacing: 0.04em;
+    }
+    .user-stats.uuid-segment-stats .user-stat-tile--span-2 {
+        grid-column: 1 / -1;
+    }
+    .uuid-segment-numeric-row {
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 8px;
+        align-items: start;
+    }
+    .uuid-segment-numeric-row .user-stat-label {
+        margin-bottom: 4px;
+    }
+    @media (max-width: 575.98px) {
         .user-stats.uuid-segment-stats {
-            grid-template-columns: repeat(2, minmax(0, 1fr));
-        }
-        .user-stats.uuid-segment-stats .user-stat-label {
-            text-transform: none;
-            letter-spacing: 0.04em;
+            grid-template-columns: 1fr;
         }
         .user-stats.uuid-segment-stats .user-stat-tile--span-2 {
-            grid-column: 1 / -1;
+            grid-column: auto;
         }
         .uuid-segment-numeric-row {
-            display: grid;
-            grid-template-columns: repeat(4, minmax(0, 1fr));
-            gap: 8px;
-            align-items: start;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
         }
-        .uuid-segment-numeric-row .user-stat-label {
-            margin-bottom: 4px;
-        }
-        @media (max-width: 575.98px) {
-            .user-stats.uuid-segment-stats {
-                grid-template-columns: 1fr;
-            }
-            .user-stats.uuid-segment-stats .user-stat-tile--span-2 {
-                grid-column: auto;
-            }
-            .uuid-segment-numeric-row {
-                grid-template-columns: repeat(2, minmax(0, 1fr));
-            }
-        }
-    </style>
+    }
+</style>
 {% endblock head %}
 {% block body %}
-    <div class="page-section glass glow-border hero-section uuid-hero">
-        <div class="hero-label">片段</div>
-        <h1 class="hero-title">{{ uuid.uuid }}</h1>
-        <div class="hero-meta">
-            <div class="hero-meta-item">
-                <span class="hero-icon">📹</span>
-                <span>视频</span>
-                <a href="/video/{{ videoid }}/">{{ videoid }}</a>
-            </div>
-            <div class="hero-divider"></div>
-            <div class="hero-meta-item">
-                <span class="hero-icon">👤</span>
-                <span>用户</span>
-                <a href="/userid/{{ uuid.user_id }}/">{{ uuid.user_id }}</a>{% if vip %}<span title="该用户为 VIP" class="ms-1">👑</span>{% endif %}
+<div class="page-section glass glow-border hero-section uuid-hero">
+    <div class="hero-label">片段</div>
+    <h1 class="hero-title">{{ segment.uuid }}</h1>
+    <div class="hero-meta">
+        <div class="hero-meta-item">
+            <span class="hero-icon"><svg class="icon" aria-hidden="true"><use href="#i-video"></use></svg></span>
+            <span>视频</span>
+            {% if segment.video_linkable %}<a href="{% url 'video' videoid %}">{{ videoid }}</a>{% else %}<span>{{ videoid }}</span>{% endif %}
+        </div>
+        <div class="hero-divider"></div>
+        <div class="hero-meta-item">
+            <span class="hero-icon"><svg class="icon" aria-hidden="true"><use href="#i-user"></use></svg></span>
+            <span>用户</span>
+            <a href="{% url 'userid' segment.user_id %}">{{ segment.user_id }}</a>
+            {% if segment.user_is_vip or submitter.vip %}<span title="该用户为 VIP">👑</span>{% endif %}
+        </div>
+    </div>
+</div>
+
+<div class="row layout-row">
+    <div class="col-12 col-md-6 col-lg-5">
+        <div class="page-section glass glow-border h-100">
+            <div class="ratio ratio-16x9">
+                <iframe src="//player.bilibili.com/player.html?isOutside=true&bvid={{ videoid }}" title="小电视视频播放器"
+                    scrolling="no" border="0" frameborder="no" framespacing="0" allowfullscreen="true"></iframe>
             </div>
         </div>
     </div>
-
-    <div class="row layout-row">
-        <div class="col-12 col-md-6 col-lg-5">
-            <div class="page-section glass glow-border h-100">
-                <div class="ratio ratio-16x9">
-                    <iframe src="//player.bilibili.com/player.html?isOutside=true&bvid={{ videoid }}" scrolling="no" border="0" frameborder="no" framespacing="0" allowfullscreen="true"></iframe>
-                </div>
-            </div>
-        </div>
-        <div class="col-12 col-md-6 col-lg-7 min-w-0">
-            <div class="page-section glass glow-border h-100">
+    <div class="col-12 col-md-6 col-lg-7 min-w-0">
+        <div class="page-section glass glow-border h-100">
+            <div class="section-head">
                 <h2 class="section-title">片段信息</h2>
-                <div class="user-stats uuid-segment-stats">
-                    <div class="user-stat-tile">
-                        <div class="user-stat-label">提交时间</div>
-                        <div class="user-stat-value">{{ submitted }}</div>
+            </div>
+            <div class="user-stats user-stats--zh uuid-segment-stats">
+                <div class="user-stat-tile">
+                    <div class="user-stat-label">提交时间</div>
+                    <div class="user-stat-value">{{ segment.submitted_display }}</div>
+                </div>
+                <div class="user-stat-tile">
+                    <div class="user-stat-label">视频时长</div>
+                    <div class="user-stat-value">{{ segment.video_duration_display }}</div>
+                </div>
+                <div class="user-stat-tile user-stat-tile--span-2">
+                    <div class="user-stat-label">片段时间</div>
+                    <div class="user-stat-value">
+                        {{ segment.start_display }}–{{ segment.end_display }} ({{ segment.length_display }})
+                        {{ segment.action_icon }} {{ segment.category_display }}
                     </div>
-                    <div class="user-stat-tile">
-                        <div class="user-stat-label">视频时长</div>
-                        <div class="user-stat-value">{{ duration }}</div>
-                    </div>
-                    <div class="user-stat-tile user-stat-tile--span-2">
-                        <div class="user-stat-label">片段时间</div>
-                        <div class="user-stat-value">{{ starttime }}–{{ endtime }} ({{ length }}) {{ actiontype }} {{ uuid.category|category_label }}{% if uuid.category == 'chapter' and uuid.description %} · {{ uuid.description }}{% endif %}</div>
-                    </div>
-                    <div class="user-stat-tile user-stat-tile--span-2">
-                        <div class="uuid-segment-numeric-row">
-                            <div>
-                                <div class="user-stat-label">票数</div>
-                                <div class="user-stat-value">{{ votes }}</div>
-                            </div>
-                            <div>
-                                <div class="user-stat-label">浏览</div>
-                                <div class="user-stat-value">{{ uuid.views }}</div>
-                            </div>
-                            <div>
-                                <div class="user-stat-label">隐藏</div>
-                                <div class="user-stat-value">{{ uuid_hidden }}</div>
-                            </div>
-                            <div>
-                                <div class="user-stat-label">伪隐藏</div>
-                                <div class="user-stat-value">{{ shadowhidden }}</div>
+                </div>
+                <div class="user-stat-tile user-stat-tile--span-2">
+                    <div class="uuid-segment-numeric-row">
+                        <div>
+                            <div class="user-stat-label">票数</div>
+                            <div class="user-stat-value">
+                                {{ segment.votes }}
+                                {% if segment.locked %}<span title="该片段被 VIP 锁定">🔒</span>{% endif %}
+                                {% if segment.user_is_vip %}<span title="该用户为 VIP">👑</span>{% endif %}
                             </div>
                         </div>
+                        <div>
+                            <div class="user-stat-label">观看</div>
+                            <div class="user-stat-value">{{ segment.views }}</div>
+                        </div>
+                        <div>
+                            <div class="user-stat-label">隐藏</div>
+                            <div class="user-stat-value"><span{% if segment.hidden %} title="{% if segment.hidden == 2 %}该片段被自动审核机制隐藏{% else %}该片段因视频时长变化被隐藏{% endif %}"{% endif %}>{{ segment.hidden_display }}</span></div>
+                        </div>
+                        <div>
+                            <div class="user-stat-label">伪隐藏</div>
+                            <div class="user-stat-value"><span{% if segment.shadow_hidden %} title="该片段已被伪隐藏"{% endif %}>{{ segment.shadow_hidden_display }}</span></div>
+                        </div>
                     </div>
-                    <div class="user-stat-tile user-stat-tile--span-2">
-                        <div class="user-stat-label">User Agent</div>
-                        <div class="user-stat-value">{% if uuid.useragent %}{{ uuid.useragent }}{% else %}—{% endif %}</div>
-                    </div>
+                </div>
+                <div class="user-stat-tile user-stat-tile--span-2">
+                    <div class="user-stat-label">User Agent</div>
+                    <div class="user-stat-value">{% if segment.user_agent %}{{ segment.user_agent }}{% else %}—{% endif %}</div>
                 </div>
             </div>
         </div>
     </div>
-    <div class="row layout-row">
-        <div class="col-12 col-lg-6">
-            <div class="page-section glass glow-border h-100">
-                <div class="section-head">
-                    <h2 class="section-title">视频信息</h2>
-                </div>
-                {% include "browser/snippets/videodetails.html" %}
-                <div class="video-section-links">
-                    <a href="https://www.bilibili.com/video/{{ videoid }}{% if start != 0 %}?t={{ start }}s{% endif %}#requiredSegment={{ uuid.uuid }}">小电视视频页（空降片段开始） 🔗</a>
-                </div>
+</div>
+
+<div class="row layout-row">
+    <div class="col-12 col-lg-6">
+        <div class="page-section glass glow-border h-100">
+            <div class="section-head">
+                <h2 class="section-title">视频信息</h2>
             </div>
-        </div>
-        <div class="col-12 col-lg-6">
-            <div class="page-section glass glow-border h-100">
-                <h2 class="section-title">用户</h2>
-                <div>
-                    {% include 'browser/snippets/userid_details.html' %}
-                </div>
+            {% include "browser/snippets/videodetails.html" %}
+            <div class="video-section-links">
+                <a href="https://www.bilibili.com/video/{{ videoid }}{% if segment.start_time %}?t={{ segment.start_time|floatformat:0 }}s{% endif %}#requiredSegment={{ segment.uuid }}" target="_blank" rel="noopener noreferrer">小电视视频页 (从片段开始播放)<svg class="icon" aria-hidden="true"><use href="#i-external"></use></svg></a>
             </div>
         </div>
     </div>
-    {% include "browser/table.html" %}
+    <div class="col-12 col-lg-6">
+        <div class="page-section glass glow-border h-100">
+            <div class="section-head">
+                <h2 class="section-title">提交者</h2>
+            </div>
+            {% if submitter %}
+                {% include "browser/snippets/userid_details.html" with user=submitter %}
+            {% else %}
+                <div class="user-stats user-stats--zh">
+                    <div class="user-stat-tile">
+                        <div class="user-stat-label">用户名</div>
+                        <div class="user-stat-value">—</div>
+                    </div>
+                    <div class="user-stat-tile">
+                        <div class="user-stat-label">用户 ID</div>
+                        <div class="user-stat-value"><a href="{% url 'userid' segment.user_id %}">{{ segment.user_id }}</a></div>
+                    </div>
+                    <div class="user-stat-tile">
+                        <div class="user-stat-label">VIP</div>
+                        <div class="user-stat-value">{% if segment.user_is_vip %}👑 是{% else %}否{% endif %}</div>
+                    </div>
+                </div>
+                <p class="search-note">未获取到该用户的详细资料, 可点击用户 ID 查看.</p>
+            {% endif %}
+        </div>
+    </div>
+</div>
+
+{% include "browser/snippets/segment_table.html" %}
 {% endblock body %}

@@ -1,45 +1,211 @@
 {# SPDX-License-Identifier: AGPL-3.0-or-later #}
 {% extends "browser/base.html" %}
 {% block head %}
-    <title>{{ userid }} | BSB Browser</title>
+<title>{{ user.user_id }} | BFD Browser</title>
 {% endblock head %}
 {% block body %}
-    <div class="page-section glass glow-border hero-section">
-        <div class="hero-label">用户 ID</div>
-        <h1 class="hero-title">{{ userid }}{% if vip %}<span class="ms-1" title="VIP">👑</span>{% endif %}</h1>
-        <div class="hero-meta">
-            <div class="hero-meta-item">
-                <span class="hero-icon">👤</span>
-                <span>用户名</span>
-                {% if username %}
-                    <a href="/username/{{ username|urlencode }}/">{{ username }}</a>
-                {% else %}
-                    <span>—</span>
-                {% endif %}
-            </div>
+<div class="page-section glass glow-border hero-section">
+    <div class="hero-label">用户 ID</div>
+    <h1 class="hero-title">{{ user.user_id }}{% if user.vip %}<span class="ms-1" title="VIP">👑</span>{% endif %}</h1>
+    <div class="hero-meta">
+        <div class="hero-meta-item">
+            <span class="hero-icon"><svg class="icon" aria-hidden="true"><use href="#i-user"></use></svg></span>
+            <span>用户名</span>
+            {% if user.has_custom_username %}
+            <a href="{% url 'username' user.user_name %}">{{ user.user_name }}</a>
+            {% else %}
+            <span>—</span>
+            {% endif %}
         </div>
     </div>
+</div>
 
-    <div class="row layout-row">
-        <div class="col-12 min-w-0">
-            <div class="page-section glass glow-border">
-                {% include 'browser/snippets/userid_details.html' %}
+<div class="row layout-row">
+    <div class="col-12 min-w-0">
+        <div class="page-section glass glow-border">
+            <div class="section-head">
+                <h2 class="section-title">用户统计</h2>
+            </div>
+            <div class="user-stats user-stats--zh">
+                <div class="user-stat-tile">
+                    <div class="user-stat-label">总提交</div>
+                    <div class="user-stat-value">{{ user.segment_count }}</div>
+                </div>
+                <div class="user-stat-tile">
+                    <div class="user-stat-label">被隐藏</div>
+                    <div class="user-stat-value">{{ user.ignored_segment_count }}</div>
+                </div>
+                <div class="user-stat-tile">
+                    <div class="user-stat-label">总跳过数</div>
+                    <div class="user-stat-value">{{ user.view_count }}</div>
+                </div>
+                <div class="user-stat-tile">
+                    <div class="user-stat-label">被隐藏跳过数</div>
+                    <div class="user-stat-value">{{ user.ignored_view_count }}</div>
+                </div>
+                <div class="user-stat-tile">
+                    <div class="user-stat-label">节省时间</div>
+                    <div class="user-stat-value">{{ user.minutes_saved|floatformat:1 }} 分钟</div>
+                </div>
+                <div class="user-stat-tile">
+                    <div class="user-stat-label">声誉</div>
+                    <div class="user-stat-value">{{ user.reputation|floatformat:1 }}</div>
+                </div>
+                <div class="user-stat-tile">
+                    <div class="user-stat-label">生效警告</div>
+                    <div class="user-stat-value">{{ user.warnings }}</div>
+                </div>
+                <div class="user-stat-tile">
+                    <div class="user-stat-label">VIP</div>
+                    <div class="user-stat-value">{% if user.vip %}👑 是{% else %}否{% endif %}</div>
+                </div>
             </div>
         </div>
-        {% if warnings %}
-        <div class="col-12 min-w-0">
-            <div class="page-section glass glow-border">
-                <div class="section-head">
-                    <h2 class="section-title">生效中的警告</h2>
-                </div>
-                <div class="detail-stack">
-                    {% for warning in warnings %}
-                        <textarea class="form-control warning-textarea" readonly>{{ warning }}</textarea>
-                    {% endfor %}
-                </div>
-            </div>
-        </div>
-        {% endif %}
     </div>
-    {% include "browser/table.html" %}
+</div>
+
+{% if user.category_stats or user.action_type_stats %}
+<div class="row layout-row">
+    {% if user.category_stats %}
+    <div class="col-12 {% if user.action_type_stats %}col-lg-6{% endif %} min-w-0">
+        <div class="page-section glass glow-border h-100">
+            <div class="section-head">
+                <h2 class="section-title">分类统计</h2>
+            </div>
+            <div class="breakdown-list">
+                {% for item in user.category_stats %}
+                <div class="breakdown-row"><span>{{ item.label }}</span><span class="breakdown-count">{{ item.count }}</span></div>
+                {% endfor %}
+            </div>
+        </div>
+    </div>
+    {% endif %}
+    {% if user.action_type_stats %}
+    <div class="col-12 {% if user.category_stats %}col-lg-6{% endif %} min-w-0">
+        <div class="page-section glass glow-border h-100">
+            <div class="section-head">
+                <h2 class="section-title">操作类型统计</h2>
+            </div>
+            <div class="breakdown-list">
+                {% for item in user.action_type_stats %}
+                <div class="breakdown-row"><span>{{ item.label }}</span><span class="breakdown-count">{{ item.count }}</span></div>
+                {% endfor %}
+            </div>
+        </div>
+    </div>
+    {% endif %}
+</div>
+{% endif %}
+
+{% if user.warnings and user.warning_reasons %}
+<div class="row layout-row">
+    <div class="col-12 min-w-0">
+        <div class="page-section glass glow-border">
+            <div class="section-head">
+                <h2 class="section-title">生效中的警告</h2>
+            </div>
+            <div class="detail-stack">
+                {% for reason in user.warning_reasons %}
+                <textarea class="form-control warning-textarea" readonly aria-label="警告原因">{{ reason }}</textarea>
+                {% endfor %}
+            </div>
+        </div>
+    </div>
+</div>
+{% endif %}
+
+{% if user.recent_submissions %}
+<div class="row layout-row">
+    <div class="col-12 min-w-0">
+        <div class="page-section glass glow-border">
+            <div class="section-head">
+                <h2 class="section-title">最近提交的片段</h2>
+                <span class="section-sub">共 {{ user.recent_submissions|length }} 条</span>
+            </div>
+            <div class="table-container">
+                <table class="table table-hover modern-table align-middle">
+                    <thead>
+                        <tr>
+                            <th scope="col">提交时间</th>
+                            <th scope="col">视频</th>
+                            <th scope="col">分类 / 操作</th>
+                            <th scope="col">片段时间</th>
+                            <th scope="col" class="text-end">跳过次数</th>
+                            <th scope="col">状态</th>
+                            <th scope="col">操作</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for submission in user.recent_submissions %}
+                        <tr>
+                            <td class="text-nowrap">{{ submission.submitted_display }}</td>
+                            <td class="submission-video">
+                                {% if submission.video_linkable %}
+                                <a href="{% url 'video' submission.video_id %}">{{ submission.video_id }}</a>
+                                {% else %}
+                                <span>{{ submission.video_id }}</span>
+                                {% endif %}
+                                {% if submission.title %}<div class="submission-title" title="{{ submission.title }}">{{ submission.title }}</div>{% endif %}
+                            </td>
+                            <td class="text-nowrap">
+                                <span class="submission-category">{{ submission.category_display }}</span>
+                                <span class="submission-action" title="{{ submission.action_type }}">{{ submission.action_icon }} {{ submission.action_label }}</span>
+                            </td>
+                            <td class="text-nowrap">{% if submission.is_full_video %}—{% else %}{{ submission.start_display }}–{{ submission.end_display }}{% endif %}</td>
+                            <td class="text-nowrap text-end">{{ submission.skips }}</td>
+                            <td class="text-nowrap">{{ submission.status_display }}{% if submission.positive %} <span class="submission-positive">获得好评</span>{% endif %}</td>
+                            <td class="text-nowrap">
+                                <div class="submission-actions">
+                                    <button type="button" class="clip" data-value="{{ submission.uuid }}" title="复制片段 UUID" aria-label="复制片段 UUID"><svg class="icon" aria-hidden="true"><use href="#i-copy"></use></svg></button>
+                                    <a href="{% url 'uuid' submission.uuid %}" class="cell-link" title="查看片段详情" aria-label="查看片段详情"><svg class="icon" aria-hidden="true"><use href="#i-external"></use></svg></a>
+                                </div>
+                            </td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+            <div class="small text-muted mt-2">最多显示 API 返回的最近 10 条提交记录, 非完整历史.</div>
+        </div>
+    </div>
+</div>
+{% endif %}
+
+{% if user.last_segment and not user.recent_submissions %}
+<div class="row layout-row">
+    <div class="col-12 min-w-0">
+        <div class="page-section glass glow-border">
+            <div class="section-head">
+                <h2 class="section-title">最近提交的片段</h2>
+            </div>
+            <div class="user-stats user-stats--zh">
+                <div class="user-stat-tile">
+                    <div class="user-stat-label">片段 UUID</div>
+                    <div class="user-stat-value"><a href="{% url 'uuid' user.last_segment.uuid %}">{{ user.last_segment.uuid }}</a></div>
+                </div>
+                <div class="user-stat-tile">
+                    <div class="user-stat-label">视频</div>
+                    <div class="user-stat-value">{% if user.last_segment.video_linkable %}<a href="{% url 'video' user.last_segment.video_id %}">{{ user.last_segment.video_id }}</a>{% else %}<span>{{ user.last_segment.video_id }}</span>{% endif %}</div>
+                </div>
+                <div class="user-stat-tile">
+                    <div class="user-stat-label">类型</div>
+                    <div class="user-stat-value">{{ user.last_segment.action_icon }} {{ user.last_segment.category_display }}</div>
+                </div>
+                <div class="user-stat-tile">
+                    <div class="user-stat-label">片段时间</div>
+                    <div class="user-stat-value">{{ user.last_segment.start_display }}–{{ user.last_segment.end_display }} ({{ user.last_segment.length_display }})</div>
+                </div>
+                <div class="user-stat-tile">
+                    <div class="user-stat-label">提交时间</div>
+                    <div class="user-stat-value">{{ user.last_segment.submitted_display }}</div>
+                </div>
+                <div class="user-stat-tile">
+                    <div class="user-stat-label">票数 / 观看</div>
+                    <div class="user-stat-value">{{ user.last_segment.votes }} / {{ user.last_segment.views }}</div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+{% endif %}
 {% endblock body %}
