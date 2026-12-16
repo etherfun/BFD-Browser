@@ -25,6 +25,11 @@
         ['jumpscare', '惊吓片段'],
         ['aigc', 'AIGC内容'],
     ];
+    /* Group keys are UI/display entries only. The BiliFlashDrop API rejects the
+       group key `aigc` and expects the subcategory IDs below instead. */
+    const CATEGORY_GROUPS = {
+        aigc: ['aigc_voiceover', 'aigc_script', 'aigc_video', 'aigc_overall'],
+    };
     const ACTIONS = [
         ['skip', '跳过'],
         ['mute', '静音'],
@@ -140,8 +145,31 @@
         return text.length > 10 ? text.slice(0, 8) + '…' : text;
     }
 
+    function normalizeCategoryKey(value) {
+        const text = asText(value);
+        if (!text) return '';
+        if (Object.prototype.hasOwnProperty.call(CATEGORY_LABELS, text)) return text;
+        const groupKeys = Object.keys(CATEGORY_GROUPS);
+        for (let i = 0; i < groupKeys.length; i++) {
+            if (text.indexOf(groupKeys[i] + '_') === 0) return groupKeys[i];
+        }
+        return text;
+    }
+
     function categoryLabel(value) {
-        return CATEGORY_LABELS[value] || asText(value) || '—';
+        return CATEGORY_LABELS[normalizeCategoryKey(value)] || asText(value) || '—';
+    }
+
+    function expandCategoryKeys(keys) {
+        const result = [];
+        (keys || []).forEach(function (value) {
+            const groupKey = normalizeCategoryKey(value);
+            const values = CATEGORY_GROUPS[groupKey] || [groupKey];
+            values.forEach(function (item) {
+                if (item && result.indexOf(item) < 0) result.push(item);
+            });
+        });
+        return result;
     }
 
     function actionLabel(value) {
@@ -152,11 +180,16 @@
         return ACTION_ICONS[value] || '—';
     }
 
-    function breakdownRows(counts, order, labelFor) {
+    function breakdownRows(counts, order, labelFor, keyFor) {
         if (!counts || typeof counts !== 'object') return [];
-        const rows = Object.keys(counts)
-            .map(function (key) { return [key, Math.max(0, asInt(counts[key], 0))]; })
-            .filter(function (item) { return item[1] > 0; });
+        const totals = new Map();
+        Object.keys(counts).forEach(function (rawKey) {
+            const count = Math.max(0, asInt(counts[rawKey], 0));
+            if (count <= 0) return;
+            const key = keyFor ? keyFor(rawKey) : rawKey;
+            totals.set(key, (totals.get(key) || 0) + count);
+        });
+        const rows = Array.from(totals.entries());
         rows.sort(function (a, b) {
             const ia = order.indexOf(a[0]);
             const ib = order.indexOf(b[0]);
@@ -845,9 +878,10 @@
         const filters = defaultVideoFilters();
         const seenCats = new Set();
         query.getAll('category').forEach(function (value) {
-            if (CATEGORY_KEYS.indexOf(value) >= 0 && !seenCats.has(value)) {
-                seenCats.add(value);
-                filters.categories.push(value);
+            const key = normalizeCategoryKey(value);
+            if (CATEGORY_KEYS.indexOf(key) >= 0 && !seenCats.has(key)) {
+                seenCats.add(key);
+                filters.categories.push(key);
             }
         });
         const seenActions = new Set();
@@ -980,7 +1014,7 @@
             page: Math.max(0, page - 1),
             actionTypes: filters.actionTypes.length ? filters.actionTypes : ACTION_KEYS,
         };
-        if (filters.categories.length) params.categories = filters.categories;
+        if (filters.categories.length) params.categories = expandCategoryKeys(filters.categories);
         ['minVotes', 'maxVotes', 'minViews', 'maxViews'].forEach(function (key) {
             if (ints[key] !== null) params[key] = ints[key];
         });
@@ -1454,7 +1488,7 @@
         if (token !== currentToken) return;
         const stats = results[0].status === 'fulfilled' && results[0].value && typeof results[0].value === 'object' ? results[0].value : null;
         const contrib = results[1].status === 'fulfilled' && results[1].value && typeof results[1].value === 'object' ? results[1].value : null;
-        const categoryRows = breakdownRows(stats && stats.categoryCount, CATEGORY_KEYS, categoryLabel);
+        const categoryRows = breakdownRows(stats && stats.categoryCount, CATEGORY_KEYS, categoryLabel, normalizeCategoryKey);
         const actionRows = breakdownRows(stats && stats.actionTypeCount, ACTION_KEYS, actionLabel);
 
         let recentHtml = recentSubmissionsHtml(contrib);

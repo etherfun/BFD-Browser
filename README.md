@@ -91,6 +91,7 @@ python -m http.server 8000
   - `searchSegments` 的 `page` 从 0 开始
 - 未筛选时显式发送四种操作类型, 因为服务端默认只返回 `skip`.
 - 未筛选时使用 `searchSegments` 返回的总数作为"提交数量"; 有筛选时额外请求一次未筛选查询, 以保持"提交数量"和"当前筛选"两个统计口径与原版一致.
+- AIGC 分类按服务端实际键名处理: 服务端使用 `aigc_voiceover`, `aigc_script`, `aigc_video`, `aigc_overall` 四个子类别, 不接受组键 `aigc`. 界面中这些键统一显示为"AIGC内容", 用户分类统计会合并为一行; 筛选"AIGC内容"时向 API 发送全部四个子类别.
 - 表格中的用户名来自并行的 `userInfo` 查询: 只有自定义用户名才会显示, 否则显示 `—`, 与原版一致; 查询失败时降级为空.
 - 不设置自定义 `Origin` / `User-Agent` 等浏览器禁止脚本设置的请求头; 请求只带 `Accept: application/json`.
 - 所有 API 返回内容在插入页面前都会进行 HTML 转义.
