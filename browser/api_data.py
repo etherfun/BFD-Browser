@@ -617,7 +617,7 @@ def _leaderboard_rows(payload) -> list[dict]:
     return rows
 
 
-def _fetch_overview_bundle(api) -> tuple[list[dict], str | None, dict | None]:
+def _fetch_overview_bundle(api) -> tuple[list[dict], str | None, dict | None, bool]:
     """Fetch homepage overview tiles plus optional ``overview`` payload."""
     errors: list[str] = []
     total = None
@@ -699,6 +699,7 @@ def _fetch_overview_bundle(api) -> tuple[list[dict], str | None, dict | None]:
                 overview_payload = candidate
                 errors = []
 
+    used_community_fallback = False
     if not tiles and not days_text:
         try:
             community_tiles = _community_overview_tiles(api.get_community_stats())
@@ -707,18 +708,19 @@ def _fetch_overview_bundle(api) -> tuple[list[dict], str | None, dict | None]:
         else:
             if community_tiles:
                 tiles = community_tiles
+                used_community_fallback = True
                 errors = []
 
     error_message = None
     if errors:
         error_message = '部分平台统计暂时无法从 SponsorBlock API 获取.'
-    return tiles, error_message, overview_payload
+    return tiles, error_message, overview_payload, used_community_fallback
 
 
 def fetch_overview_stats(*, client=None) -> tuple[list[dict], str | None]:
     """Return homepage tiles plus an optional non-blocking error message."""
     api = client or get_client()
-    tiles, error_message, _ = _fetch_overview_bundle(api)
+    tiles, error_message, _, _ = _fetch_overview_bundle(api)
     return tiles, error_message
 
 
@@ -728,10 +730,17 @@ def fetch_home_dashboard(
     rank_sort: str = 'submissions',
     leaderboard_limit: int = 10,
 ) -> dict[str, Any]:
-    """Return overview, category breakdown, 7-day history, and Top 10 leaderboard."""
+    """Return overview, today stats, category breakdown, 7-day history, and Top 10 leaderboard."""
     api = client or get_client()
     normalized_sort = rank_sort if rank_sort in VALID_LEADERBOARD_SORTS else 'submissions'
-    tiles, error_message, overview_payload = _fetch_overview_bundle(api)
+    tiles, error_message, overview_payload, used_community_fallback = _fetch_overview_bundle(api)
+
+    today_stats: list[dict] = []
+    if tiles and not used_community_fallback:
+        try:
+            today_stats = _community_overview_tiles(api.get_community_stats())
+        except SponsorBlockApiError as exc:
+            logger.warning('Could not load communityStats: %s', exc)
 
     leaderboard_rows: list[dict] = []
     try:
@@ -746,6 +755,7 @@ def fetch_home_dashboard(
 
     return {
         'overview_stats': tiles,
+        'today_stats': today_stats,
         'stat_error': error_message,
         'overview_categories': _overview_categories(overview_payload),
         'overview_history': _overview_history(overview_payload, limit=7),

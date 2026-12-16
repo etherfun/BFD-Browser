@@ -102,6 +102,33 @@
 </section>
 {% endif %}
 
+{% if today_stats %}
+<section class="page-section glass glow-border">
+    <div class="section-head">
+        <h2 class="section-title">今日数据</h2>
+        <span class="section-sub">社区今日实时统计</span>
+    </div>
+    <div class="overview-grid">
+        {% for stat in today_stats %}
+        <div class="overview-card"{% if stat.hint %} title="{{ stat.hint }}"{% endif %}>
+            <div class="overview-head">
+                <span class="overview-icon">
+                    <svg class="icon" aria-hidden="true">
+                        {% if '省' in stat.label %}<use href="#i-clock"></use>
+                        {% elif '跳过' in stat.label or '提交' in stat.label %}<use href="#i-skip"></use>
+                        {% else %}<use href="#i-users"></use>{% endif %}
+                    </svg>
+                </span>
+                <span>{{ stat.label }}</span>
+            </div>
+            <div class="overview-value">{{ stat.value }}</div>
+            {% if stat.hint %}<div class="overview-hint">{{ stat.hint }}</div>{% endif %}
+        </div>
+        {% endfor %}
+    </div>
+</section>
+{% endif %}
+
 {% if leaderboard_rows %}
 <section class="page-section glass glow-border">
     <div class="section-head">

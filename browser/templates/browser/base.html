@@ -145,7 +145,7 @@
         /* Top navigation */
         .app-topbar {
             position: sticky;
-            top: 0;
+            top: 12px;
             z-index: 1030;
             margin: 0 0 16px;
         }
@@ -164,18 +164,20 @@
             box-shadow: var(--shadow);
         }
 
-        .app-brand {
+        .app-brand,
+        html.dark .app-brand {
             display: inline-flex;
             align-items: center;
             gap: 10px;
             min-width: 0;
-            color: var(--text);
+            color: var(--brand);
             text-decoration: none;
             padding: 2px 4px;
         }
 
-        .app-brand:hover {
-            color: var(--text);
+        .app-brand:hover,
+        html.dark .app-brand:hover {
+            color: var(--brand-2);
         }
 
         .brand-mark {
@@ -1602,7 +1604,7 @@
 
         @media (max-width: 767.98px) {
             .app-shell { padding: 10px 12px 14px; }
-            .app-topbar { top: 0; margin: 0 0 12px; }
+            .app-topbar { top: 8px; margin: 0 0 12px; }
             .app-navbar { border-radius: 15px; padding: 7px 9px; }
             .brand-mark { width: 32px; height: 32px; }
             .brand-mark img { width: 32px; }

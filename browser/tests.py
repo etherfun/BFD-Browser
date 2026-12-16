@@ -948,6 +948,11 @@ class BrowserViewTests(SimpleTestCase):
         self.assertContains(response, '654,321 次')
         self.assertContains(response, '9,876 个')
         self.assertContains(response, '2.00 天')
+        self.assertContains(response, '今日数据')
+        self.assertContains(response, '今日共省')
+        self.assertContains(response, '1.00 天')
+        self.assertContains(response, '今日跳过')
+        self.assertContains(response, '今日贡献者')
         self.assertContains(response, '累计片段分类')
         self.assertContains(response, 'AIGC 内容')
         self.assertContains(response, '近 7 日趋势')
@@ -956,7 +961,7 @@ class BrowserViewTests(SimpleTestCase):
         self.assertContains(response, '榜一大佬')
         self.assertContains(response, f'/userid/{USER1}/')
         self.assertEqual(self.api.overview_calls, [True])
-        self.assertEqual(self.api.community_stats_calls, [])
+        self.assertEqual(self.api.community_stats_calls, [True])
         self.assertEqual(self.api.leaderboard_calls, [
             {'sort': 'skips', 'page': 1, 'limit': 10, 'category': None},
         ])
