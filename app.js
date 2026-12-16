@@ -570,6 +570,7 @@
             cards = '<div class="overview-grid">' + tiles.map(function (stat) {
                 let iconName = 'users';
                 if (stat.label.indexOf('省') >= 0) iconName = 'clock';
+                else if (stat.label.indexOf('视频') >= 0) iconName = 'video';
                 else if (stat.label.indexOf('跳过') >= 0 || stat.label.indexOf('提交') >= 0) iconName = 'skip';
                 return '<div class="overview-card"' + (stat.hint ? ' title="' + esc(stat.hint) + '"' : '') + '>' +
                     '<div class="overview-head"><span class="overview-icon">' + icon(iconName) + '</span><span>' + esc(stat.label) + '</span></div>' +
@@ -627,6 +628,39 @@
         if (daysText) {
             tiles.push({ label: '累计节省', value: daysText + ' 天', hint: '按观看次数估算的节省时间' });
         }
+        let overviewPayload = null;
+        if (!tiles.length && !daysText) {
+            try {
+                const overview = await apiGet('overview', {});
+                if (overview && typeof overview === 'object' && overview.totals && typeof overview.totals === 'object') {
+                    const totals = overview.totals;
+                    const overviewTiles = [];
+                    if (totals.skips !== undefined && totals.skips !== null) {
+                        overviewTiles.push({ label: '累计跳过', value: fmtNumber(totals.skips) + ' 次', hint: '全站累计被跳过的次数' });
+                    }
+                    if (totals.segments !== undefined && totals.segments !== null) {
+                        overviewTiles.push({ label: '累计提交', value: fmtNumber(totals.segments) + ' 个片段', hint: '全站已标记片段总量' });
+                    }
+                    if (totals.contributors !== undefined && totals.contributors !== null) {
+                        overviewTiles.push({ label: '贡献用户', value: fmtNumber(totals.contributors) + ' 人', hint: '参与贡献的用户数' });
+                    }
+                    if (totals.videos !== undefined && totals.videos !== null) {
+                        overviewTiles.push({ label: '覆盖视频', value: fmtNumber(totals.videos) + ' 个', hint: '已标记片段的视频数量' });
+                    }
+                    if (totals.savedMs !== undefined && totals.savedMs !== null) {
+                        const days2 = asFloat(totals.savedMs) / 86400000;
+                        overviewTiles.push({ label: '累计节省', value: days2.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' 天', hint: '全站累计节省时间' });
+                    }
+                    if (overviewTiles.length) {
+                        tiles.push.apply(tiles, overviewTiles);
+                        overviewPayload = overview;
+                        errors.length = 0;
+                    }
+                }
+            } catch (error) {
+                /* fall through to communityStats */
+            }
+        }
         if (!tiles.length && !daysText) {
             try {
                 const community = await apiGet('communityStats', {});
@@ -654,7 +688,115 @@
                 /* keep the upstream statistics warning */
             }
         }
-        return { tiles: tiles, errorMessage: errors.length ? STATS_ERROR_MESSAGE : '' };
+
+        const categories = [];
+        if (overviewPayload && Array.isArray(overviewPayload.categories)) {
+            const merged = new Map();
+            overviewPayload.categories.forEach(function (item) {
+                if (!item || typeof item !== 'object') return;
+                const rawKey = asText(item.category);
+                if (!rawKey) return;
+                const key = normalizeCategoryKey(rawKey);
+                merged.set(key, (merged.get(key) || 0) + asInt(item.segments, 0));
+            });
+            merged.forEach(function (count, key) {
+                if (count > 0) categories.push({ key: key, label: categoryLabel(key), count: count });
+            });
+            categories.sort(function (a, b) { return b.count - a.count; });
+        }
+
+        const history = [];
+        if (overviewPayload && Array.isArray(overviewPayload.history)) {
+            overviewPayload.history
+                .filter(function (item) { return item && typeof item === 'object' && asText(item.date); })
+                .sort(function (a, b) { return asText(b.date).localeCompare(asText(a.date)); })
+                .slice(0, 7)
+                .forEach(function (item) {
+                    history.push({
+                        date: asText(item.date),
+                        submissions: item.submissions !== undefined && item.submissions !== null ? fmtNumber(item.submissions) : '—',
+                        skips: item.skips !== undefined && item.skips !== null ? fmtNumber(item.skips) : '—',
+                        savedDays: item.savedMs !== undefined && item.savedMs !== null ? (asFloat(item.savedMs) / 86400000).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' 天' : '—',
+                    });
+                });
+        }
+
+        return { tiles: tiles, errorMessage: errors.length ? STATS_ERROR_MESSAGE : '', categories: categories, history: history };
+    }
+
+    async function fetchLeaderboard(sort) {
+        try {
+            const payload = await apiGet('leaderboard', { sort: sort, page: 1, limit: 10 });
+            if (!payload || !Array.isArray(payload.rows)) return [];
+            return payload.rows.map(function (row) {
+                const userId = asText(row.publicUserID);
+                const userName = asText(row.userName);
+                return {
+                    rank: asInt(row.rank, 0),
+                    userId: userId,
+                    displayName: userName && userName !== userId ? userName : userId,
+                    submissions: asInt(row.submissions, 0),
+                    skips: asInt(row.skips, 0),
+                    savedDays: (asFloat(row.savedMs) / 86400000).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' 天',
+                };
+            });
+        } catch (error) {
+            return [];
+        }
+    }
+
+    function leaderboardSectionHtml(rows, activeSort, loading) {
+        if (!rows.length && !loading) return '';
+        const sorts = [
+            ['submissions', '提交片段'],
+            ['skips', '跳过次数'],
+            ['saved', '节省时间'],
+        ];
+        const buttons = sorts.map(function (pair) {
+            const cls = pair[0] === activeSort ? 'btn-primary' : 'btn-secondary';
+            return '<button type="button" class="btn btn-sm ' + cls + '" data-rank-sort="' + esc(pair[0]) + '"' + (loading ? ' disabled' : '') + '>' + esc(pair[1]) + '</button>';
+        }).join('');
+        const body = rows.map(function (row) {
+            return '<tr>' +
+                '<td class="text-nowrap">#' + esc(row.rank) + '</td>' +
+                '<td><a href="' + esc(buildHash('user/' + encodeURIComponent(row.userId))) + '">' + esc(row.displayName) + '</a></td>' +
+                '<td class="text-nowrap text-end">' + esc(fmtNumber(row.submissions)) + '</td>' +
+                '<td class="text-nowrap text-end">' + esc(fmtNumber(row.skips)) + '</td>' +
+                '<td class="text-nowrap text-end">' + esc(row.savedDays) + '</td>' +
+            '</tr>';
+        }).join('');
+        return '<section class="page-section glass glow-border" id="leaderboardSection">' +
+            '<div class="section-head"><h2 class="section-title">贡献排行榜</h2><div class="d-flex flex-wrap align-items-center gap-2"><span class="section-sub">Top 10</span>' + buttons + '</div></div>' +
+            '<div class="table-container"><div class="table-responsive"><table class="table table-hover modern-table align-middle">' +
+                '<thead><tr><th scope="col">排名</th><th scope="col">贡献者</th><th scope="col" class="text-end">提交片段</th><th scope="col" class="text-end">跳过次数</th><th scope="col" class="text-end">节省时间</th></tr></thead>' +
+                '<tbody>' + body + '</tbody>' +
+            '</table></div></div>' +
+        '</section>';
+    }
+
+    function communityDetailsSectionHtml(categories, history) {
+        if (!categories.length && !history.length) return '';
+        const colClass = categories.length && history.length ? 'col-12 col-lg-6 min-w-0' : 'col-12 min-w-0';
+        const catHtml = categories.length ? (
+            '<div class="' + colClass + '"><div class="page-section glass glow-border h-100">' +
+                '<div class="section-head"><h2 class="section-title">累计片段分类</h2></div>' +
+                '<div class="breakdown-list">' + categories.map(function (item) {
+                    return '<div class="breakdown-row"><span>' + esc(item.label) + '</span><span class="breakdown-count">' + esc(fmtNumber(item.count)) + '</span></div>';
+                }).join('') + '</div>' +
+            '</div></div>'
+        ) : '';
+        const histHtml = history.length ? (
+            '<div class="' + colClass + '"><div class="page-section glass glow-border h-100">' +
+                '<div class="section-head"><h2 class="section-title">近 7 日趋势</h2></div>' +
+                '<div class="table-container"><div class="table-responsive"><table class="table table-hover modern-table align-middle">' +
+                    '<thead><tr><th scope="col">日期</th><th scope="col" class="text-end">新增片段</th><th scope="col" class="text-end">跳过次数</th><th scope="col" class="text-end">节省时间</th></tr></thead>' +
+                    '<tbody>' + history.map(function (day) {
+                        return '<tr><td class="text-nowrap">' + esc(day.date) + '</td><td class="text-nowrap text-end">' + esc(day.submissions) + '</td><td class="text-nowrap text-end">' + esc(day.skips) + '</td><td class="text-nowrap text-end">' + esc(day.savedDays) + '</td></tr>';
+                    }).join('') + '</tbody>' +
+                '</table></div></div>' +
+            '</div></div>'
+        ) : '';
+        return '<div class="row layout-row" id="communityDetailsSection">' + catHtml + histHtml + '</div>';
     }
 
     async function renderHome(token) {
@@ -671,6 +813,8 @@
                 '<p class="search-note">本站通过 SponsorBlock 兼容 API 按需获取数据, 支持按视频 ID, 用户名, 用户 ID 或片段 UUID 检索. 受 API 限制, 不提供全站最近片段列表.</p>' +
             '</section>' +
             '<div id="overviewSlot"></div>' +
+            '<div id="leaderboardSlot"></div>' +
+            '<div id="communitySlot"></div>' +
             '<section class="page-section glass glow-border home-guide">' +
                 '<div class="section-head"><h2 class="section-title">使用指南</h2><span class="section-sub">三步找到想要的片段</span></div>' +
                 '<div class="guide-grid">' +
@@ -681,11 +825,47 @@
             '</section>'
         );
         bindHomeEvents();
+        let activeSort = 'submissions';
+        let currentRows = [];
+
+        function renderLeaderboard(rows, sort, loading) {
+            const container = document.getElementById('leaderboardSection') || document.getElementById('leaderboardSlot');
+            if (!container) return;
+            const html = leaderboardSectionHtml(rows, sort, loading);
+            if (!html) {
+                container.outerHTML = '<div id="leaderboardSlot"></div>';
+                return;
+            }
+            container.outerHTML = html;
+            const section = document.getElementById('leaderboardSection');
+            if (!section) return;
+            section.querySelectorAll('[data-rank-sort]').forEach(function (btn) {
+                btn.addEventListener('click', async function () {
+                    const nextSort = btn.getAttribute('data-rank-sort');
+                    if (!nextSort || nextSort === activeSort) return;
+                    activeSort = nextSort;
+                    renderLeaderboard(currentRows, activeSort, true);
+                    const nextRows = await fetchLeaderboard(activeSort);
+                    if (token !== currentToken) return;
+                    if (nextRows.length) currentRows = nextRows;
+                    renderLeaderboard(currentRows, activeSort, false);
+                });
+            });
+        }
+
         try {
-            const overview = await fetchOverviewStats();
+            const results = await Promise.all([
+                fetchOverviewStats(),
+                fetchLeaderboard(activeSort),
+            ]);
             if (token !== currentToken) return;
+            const overview = results[0];
+            currentRows = results[1];
             const slot = document.getElementById('overviewSlot');
             if (slot) slot.outerHTML = overviewSectionHtml(overview.tiles, overview.errorMessage);
+            renderLeaderboard(currentRows, activeSort, false);
+            const communitySlot = document.getElementById('communitySlot');
+            if (communitySlot) communitySlot.outerHTML = communityDetailsSectionHtml(overview.categories, overview.history);
         } catch (error) {
             if (token !== currentToken) return;
             const slot = document.getElementById('overviewSlot');
