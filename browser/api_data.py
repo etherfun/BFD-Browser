@@ -495,15 +495,130 @@ def _community_overview_tiles(community) -> list[dict]:
     return tiles
 
 
-def fetch_overview_stats(*, client=None) -> tuple[list[dict], str | None]:
-    """Return homepage tiles plus an optional non-blocking error message.
+VALID_LEADERBOARD_SORTS = ('submissions', 'skips', 'saved')
 
-    Older SponsorBlock-compatible servers expose getTotalStats and
-getDaysSavedFormatted. The 我将闪电般空降 extension API does not; when both
-    legacy calls yield nothing, the homepage falls back to communityStats
-    (今日共省 / 今日跳过 / 今日贡献者) instead of showing an empty warning.
-    """
-    api = client or get_client()
+
+def _overview_tiles(overview) -> list[dict]:
+    """Build homepage tiles from the community mirror's ``overview`` payload."""
+    if not isinstance(overview, dict):
+        return []
+    totals = overview.get('totals')
+    if not isinstance(totals, dict):
+        return []
+    tiles: list[dict] = []
+    if totals.get('skips') is not None:
+        tiles.append({
+            'label': '累计跳过',
+            'value': f'{_format_number(totals.get("skips"))} 次',
+            'hint': '全站累计被跳过的次数',
+        })
+    if totals.get('segments') is not None:
+        tiles.append({
+            'label': '累计提交',
+            'value': f'{_format_number(totals.get("segments"))} 个片段',
+            'hint': '全站已标记片段总量',
+        })
+    if totals.get('contributors') is not None:
+        tiles.append({
+            'label': '贡献用户',
+            'value': f'{_format_number(totals.get("contributors"))} 人',
+            'hint': '参与贡献的用户数',
+        })
+    if totals.get('videos') is not None:
+        tiles.append({
+            'label': '覆盖视频',
+            'value': f'{_format_number(totals.get("videos"))} 个',
+            'hint': '已标记片段的视频数量',
+        })
+    if totals.get('savedMs') is not None:
+        days = _as_float(totals.get('savedMs')) / 86_400_000
+        tiles.append({
+            'label': '累计节省',
+            'value': f'{days:,.2f} 天',
+            'hint': '全站累计节省时间',
+        })
+    return tiles
+
+
+def _overview_categories(overview) -> list[dict]:
+    """Aggregate ``overview.categories`` into sorted UI breakdown rows."""
+    if not isinstance(overview, dict):
+        return []
+    raw_categories = overview.get('categories')
+    if not isinstance(raw_categories, list):
+        return []
+    merged: dict[str, int] = {}
+    for item in raw_categories:
+        if not isinstance(item, dict):
+            continue
+        raw_key = _as_text(item.get('category'))
+        if not raw_key:
+            continue
+        key = normalize_category_key(raw_key)
+        merged[key] = merged.get(key, 0) + _as_int(item.get('segments'))
+    rows = [
+        {'key': key, 'label': category_label(key), 'count': count}
+        for key, count in merged.items()
+        if count > 0
+    ]
+    rows.sort(key=lambda item: item['count'], reverse=True)
+    return rows
+
+
+def _overview_history(overview, *, limit: int = 7) -> list[dict]:
+    """Format the latest ``limit`` daily entries from ``overview.history``."""
+    if not isinstance(overview, dict):
+        return []
+    raw_history = overview.get('history')
+    if not isinstance(raw_history, list):
+        return []
+    valid = [
+        item for item in raw_history
+        if isinstance(item, dict) and _as_text(item.get('date'))
+    ]
+    valid.sort(key=lambda item: _as_text(item.get('date')), reverse=True)
+    rows: list[dict] = []
+    for item in valid[:limit]:
+        submissions = item.get('submissions')
+        skips = item.get('skips')
+        saved_ms = item.get('savedMs')
+        rows.append({
+            'date': _as_text(item.get('date')),
+            'submissions_display': _format_number(submissions) if submissions is not None else '—',
+            'skips_display': _format_number(skips) if skips is not None else '—',
+            'saved_days_display': f'{_as_float(saved_ms) / 86_400_000:,.2f} 天' if saved_ms is not None else '—',
+        })
+    return rows
+
+
+def _leaderboard_rows(payload) -> list[dict]:
+    """Format ``leaderboard.rows`` for the homepage Top 10 table."""
+    if not isinstance(payload, dict):
+        return []
+    raw_rows = payload.get('rows')
+    if not isinstance(raw_rows, list):
+        return []
+    rows: list[dict] = []
+    for item in raw_rows:
+        if not isinstance(item, dict):
+            continue
+        user_id = _as_text(item.get('publicUserID'))
+        user_name = _as_text(item.get('userName'))
+        display_name = user_name if user_name and user_name != user_id else user_id
+        rows.append({
+            'rank': _as_int(item.get('rank')),
+            'user_id': user_id,
+            'user_name': user_name,
+            'display_name': display_name,
+            'submissions': _as_int(item.get('submissions')),
+            'skips': _as_int(item.get('skips')),
+            'saved_days_display': f'{_as_float(item.get("savedMs")) / 86_400_000:,.2f} 天',
+        })
+    return rows
+
+
+def _fetch_overview_bundle(api) -> tuple[list[dict], str | None, dict | None]:
+    """Fetch homepage overview tiles plus optional ``overview`` payload."""
     errors: list[str] = []
     total = None
     days = None
@@ -571,6 +686,19 @@ getDaysSavedFormatted. The 我将闪电般空降 extension API does not; when bo
             'hint': '按观看次数估算的节省时间',
         })
 
+    overview_payload: dict | None = None
+    if not tiles and not days_text:
+        try:
+            candidate = api.get_overview()
+        except SponsorBlockApiError as exc:
+            logger.warning('Could not load overview fallback: %s', exc)
+        else:
+            overview_tiles = _overview_tiles(candidate)
+            if overview_tiles:
+                tiles = overview_tiles
+                overview_payload = candidate
+                errors = []
+
     if not tiles and not days_text:
         try:
             community_tiles = _community_overview_tiles(api.get_community_stats())
@@ -584,4 +712,43 @@ getDaysSavedFormatted. The 我将闪电般空降 extension API does not; when bo
     error_message = None
     if errors:
         error_message = '部分平台统计暂时无法从 SponsorBlock API 获取.'
+    return tiles, error_message, overview_payload
+
+
+def fetch_overview_stats(*, client=None) -> tuple[list[dict], str | None]:
+    """Return homepage tiles plus an optional non-blocking error message."""
+    api = client or get_client()
+    tiles, error_message, _ = _fetch_overview_bundle(api)
     return tiles, error_message
+
+
+def fetch_home_dashboard(
+    *,
+    client=None,
+    rank_sort: str = 'submissions',
+    leaderboard_limit: int = 10,
+) -> dict[str, Any]:
+    """Return overview, category breakdown, 7-day history, and Top 10 leaderboard."""
+    api = client or get_client()
+    normalized_sort = rank_sort if rank_sort in VALID_LEADERBOARD_SORTS else 'submissions'
+    tiles, error_message, overview_payload = _fetch_overview_bundle(api)
+
+    leaderboard_rows: list[dict] = []
+    try:
+        leaderboard_payload = api.get_leaderboard(
+            sort=normalized_sort,
+            page=1,
+            limit=leaderboard_limit,
+        )
+        leaderboard_rows = _leaderboard_rows(leaderboard_payload)
+    except SponsorBlockApiError as exc:
+        logger.warning('Could not load leaderboard: %s', exc)
+
+    return {
+        'overview_stats': tiles,
+        'stat_error': error_message,
+        'overview_categories': _overview_categories(overview_payload),
+        'overview_history': _overview_history(overview_payload, limit=7),
+        'leaderboard_rows': leaderboard_rows,
+        'leaderboard_sort': normalized_sort,
+    }

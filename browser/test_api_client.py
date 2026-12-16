@@ -40,6 +40,8 @@ DICT_CALLS = [
     ("contribution_stats", lambda client: client.contribution_stats("public-user")),
     ("get_total_stats", lambda client: client.get_total_stats()),
     ("get_community_stats", lambda client: client.get_community_stats()),
+    ("get_overview", lambda client: client.get_overview()),
+    ("get_leaderboard", lambda client: client.get_leaderboard()),
     ("get_top_users", lambda client: client.get_top_users(sort_type=1)),
     (
         "get_top_category_users",
@@ -256,6 +258,28 @@ class SettingsAndConstructionTests(SimpleTestCase):
         get_client("https://override.example.test/api")
         client_class.assert_called_once_with(
             base_url="https://override.example.test/api"
+        )
+
+    def test_get_overview_and_leaderboard_requests(self):
+        client = SponsorBlockApiClient(base_url="https://api.example.test/api")
+        with patch(
+            "browser.api_client.urlopen",
+            return_value=FakeResponse(json.dumps({"totals": {}})),
+        ) as mocked:
+            client.get_overview()
+        self.assertEqual(
+            mocked.call_args.args[0].full_url,
+            "https://api.example.test/api/overview",
+        )
+
+        with patch(
+            "browser.api_client.urlopen",
+            return_value=FakeResponse(json.dumps({"rows": []})),
+        ) as mocked:
+            client.get_leaderboard(sort="skips", page=2, limit=15, category="sponsor")
+        self.assertEqual(
+            mocked.call_args.args[0].full_url,
+            "https://api.example.test/api/leaderboard?sort=skips&page=2&limit=15&category=sponsor",
         )
 
     @patch("browser.api_client.SponsorBlockApiClient")

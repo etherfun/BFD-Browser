@@ -86,6 +86,7 @@
                 <span class="overview-icon">
                     <svg class="icon" aria-hidden="true">
                         {% if '省' in stat.label %}<use href="#i-clock"></use>
+                        {% elif '视频' in stat.label %}<use href="#i-video"></use>
                         {% elif '跳过' in stat.label or '提交' in stat.label %}<use href="#i-skip"></use>
                         {% else %}<use href="#i-users"></use>{% endif %}
                     </svg>
@@ -99,6 +100,98 @@
     </div>
     {% endif %}
 </section>
+{% endif %}
+
+{% if leaderboard_rows %}
+<section class="page-section glass glow-border">
+    <div class="section-head">
+        <h2 class="section-title">贡献排行榜</h2>
+        <div class="d-flex flex-wrap align-items-center gap-2">
+            <span class="section-sub">Top 10</span>
+            <a href="?rank_sort=submissions" class="btn btn-sm {% if leaderboard_sort == 'submissions' %}btn-primary{% else %}btn-secondary{% endif %}">提交片段</a>
+            <a href="?rank_sort=skips" class="btn btn-sm {% if leaderboard_sort == 'skips' %}btn-primary{% else %}btn-secondary{% endif %}">跳过次数</a>
+            <a href="?rank_sort=saved" class="btn btn-sm {% if leaderboard_sort == 'saved' %}btn-primary{% else %}btn-secondary{% endif %}">节省时间</a>
+        </div>
+    </div>
+    <div class="table-container">
+        <div class="table-responsive">
+            <table class="table table-hover modern-table align-middle">
+                <thead>
+                    <tr>
+                        <th scope="col">排名</th>
+                        <th scope="col">贡献者</th>
+                        <th scope="col" class="text-end">提交片段</th>
+                        <th scope="col" class="text-end">跳过次数</th>
+                        <th scope="col" class="text-end">节省时间</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for row in leaderboard_rows %}
+                    <tr>
+                        <td class="text-nowrap">#{{ row.rank }}</td>
+                        <td><a href="{% url 'userid' row.user_id %}">{{ row.display_name }}</a></td>
+                        <td class="text-nowrap text-end">{{ row.submissions }}</td>
+                        <td class="text-nowrap text-end">{{ row.skips }}</td>
+                        <td class="text-nowrap text-end">{{ row.saved_days_display }}</td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+</section>
+{% endif %}
+
+{% if overview_categories or overview_history %}
+<div class="row layout-row">
+    {% if overview_categories %}
+    <div class="col-12 {% if overview_history %}col-lg-6{% endif %} min-w-0">
+        <div class="page-section glass glow-border h-100">
+            <div class="section-head">
+                <h2 class="section-title">累计片段分类</h2>
+            </div>
+            <div class="breakdown-list">
+                {% for item in overview_categories %}
+                <div class="breakdown-row"><span>{{ item.label }}</span><span class="breakdown-count">{{ item.count }}</span></div>
+                {% endfor %}
+            </div>
+        </div>
+    </div>
+    {% endif %}
+    {% if overview_history %}
+    <div class="col-12 {% if overview_categories %}col-lg-6{% endif %} min-w-0">
+        <div class="page-section glass glow-border h-100">
+            <div class="section-head">
+                <h2 class="section-title">近 7 日趋势</h2>
+            </div>
+            <div class="table-container">
+                <div class="table-responsive">
+                    <table class="table table-hover modern-table align-middle">
+                        <thead>
+                            <tr>
+                                <th scope="col">日期</th>
+                                <th scope="col" class="text-end">新增片段</th>
+                                <th scope="col" class="text-end">跳过次数</th>
+                                <th scope="col" class="text-end">节省时间</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for day in overview_history %}
+                            <tr>
+                                <td class="text-nowrap">{{ day.date }}</td>
+                                <td class="text-nowrap text-end">{{ day.submissions_display }}</td>
+                                <td class="text-nowrap text-end">{{ day.skips_display }}</td>
+                                <td class="text-nowrap text-end">{{ day.saved_days_display }}</td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    </div>
+    {% endif %}
+</div>
 {% endif %}
 
 <section class="page-section glass glow-border home-guide">

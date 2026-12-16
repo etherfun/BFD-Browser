@@ -275,6 +275,46 @@ class FakeApiClient:
             'communityStats unavailable', status_code=404
         )
 
+        self.overview_calls = []
+        self.overview_result = {
+            'totals': {
+                'contributors': 5432,
+                'segments': 123456,
+                'skips': 654321,
+                'savedMs': 172_800_000,
+                'videos': 9876,
+            },
+            'categories': [
+                {'category': 'sponsor', 'segments': 100},
+                {'category': 'aigc_overall', 'segments': 25},
+                {'category': 'aigc_video', 'segments': 15},
+            ],
+            'history': [
+                {'date': '2026-12-15', 'submissions': 200, 'skips': None, 'savedMs': None},
+                {'date': '2026-12-14', 'submissions': 150, 'skips': 3000, 'savedMs': 86_400_000},
+            ],
+        }
+        self.overview_error = SponsorBlockApiNotFound(
+            'overview unavailable', status_code=404
+        )
+
+        self.leaderboard_calls = []
+        self.leaderboard_result = {
+            'rows': [
+                {
+                    'rank': 1,
+                    'publicUserID': USER1,
+                    'userName': '榜一大佬',
+                    'submissions': 500,
+                    'skips': 12000,
+                    'savedMs': 86_400_000,
+                },
+            ],
+        }
+        self.leaderboard_error = SponsorBlockApiNotFound(
+            'leaderboard unavailable', status_code=404
+        )
+
     def search_segments(self, video_id, *, page=0, **kwargs):
         self.search_calls.append({'video_id': video_id, 'page': page, 'kwargs': kwargs})
         if self.search_error is not None:
@@ -363,6 +403,23 @@ class FakeApiClient:
         if self.community_stats_error is not None:
             raise self.community_stats_error
         return copy.deepcopy(self.community_stats_result)
+
+    def get_overview(self):
+        self.overview_calls.append(True)
+        if self.overview_error is not None:
+            raise self.overview_error
+        return copy.deepcopy(self.overview_result)
+
+    def get_leaderboard(self, *, sort='submissions', page=1, limit=10, category=None):
+        self.leaderboard_calls.append({
+            'sort': sort,
+            'page': page,
+            'limit': limit,
+            'category': category,
+        })
+        if self.leaderboard_error is not None:
+            raise self.leaderboard_error
+        return copy.deepcopy(self.leaderboard_result)
 
 
 class SearchFilterTests(SimpleTestCase):
@@ -877,6 +934,42 @@ class BrowserViewTests(SimpleTestCase):
         self.assertContains(response, '678 人')
         self.assertNotContains(response, '部分平台统计暂时无法从 SponsorBlock API 获取.')
         self.assertEqual(self.api.community_stats_calls, [True])
+
+    def test_home_falls_back_to_overview_before_community_stats_and_renders_leaderboard(self):
+        self.api.total_stats_error = SponsorBlockApiNotFound('gone', status_code=404)
+        self.api.days_saved_error = SponsorBlockApiNotFound('gone', status_code=404)
+        self.api.overview_error = None
+        self.api.community_stats_error = None
+        self.api.leaderboard_error = None
+
+        response = self.client.get('/?rank_sort=skips')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, '654,321 次')
+        self.assertContains(response, '9,876 个')
+        self.assertContains(response, '2.00 天')
+        self.assertContains(response, '累计片段分类')
+        self.assertContains(response, 'AIGC 内容')
+        self.assertContains(response, '近 7 日趋势')
+        self.assertContains(response, '2026-12-15')
+        self.assertContains(response, '贡献排行榜')
+        self.assertContains(response, '榜一大佬')
+        self.assertContains(response, f'/userid/{USER1}/')
+        self.assertEqual(self.api.overview_calls, [True])
+        self.assertEqual(self.api.community_stats_calls, [])
+        self.assertEqual(self.api.leaderboard_calls, [
+            {'sort': 'skips', 'page': 1, 'limit': 10, 'category': None},
+        ])
+
+    def test_home_invalid_rank_sort_defaults_to_submissions(self):
+        self.api.leaderboard_error = None
+
+        response = self.client.get('/?rank_sort=invalid')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(self.api.leaderboard_calls, [
+            {'sort': 'submissions', 'page': 1, 'limit': 10, 'category': None},
+        ])
 
     def test_home_redirects_video_ids_and_urls(self):
         for value in (BVID, f'https://www.bilibili.com/video/{BVID}/?p=2'):

@@ -304,6 +304,30 @@ class SponsorBlockApiClient:
         """Return community statistics (``GET communityStats``)."""
         return self._request("communityStats", {}, expect=dict)
 
+    def get_overview(self) -> dict:
+        """Return site-wide overview, history, and category totals (``GET overview``)."""
+        return self._request("overview", {}, expect=dict)
+
+    def get_leaderboard(
+        self,
+        *,
+        sort: str = "submissions",
+        page: int = 1,
+        limit: int = 10,
+        category: str | None = None,
+    ) -> dict:
+        """Return the contribution leaderboard (``GET leaderboard``)."""
+        return self._request(
+            "leaderboard",
+            {
+                "sort": sort,
+                "page": page,
+                "limit": limit,
+                "category": category,
+            },
+            expect=dict,
+        )
+
     def get_top_users(self, *, sort_type: int) -> dict:
         """Return the global leaderboard (``GET getTopUsers``)."""
         return self._request("getTopUsers", {"sortType": sort_type}, expect=dict)

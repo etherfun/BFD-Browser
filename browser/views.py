@@ -26,6 +26,7 @@ from .api_config import (
     validate_api_base,
 )
 from .api_data import (
+    fetch_home_dashboard,
     fetch_lock_groups,
     fetch_overview_stats,
     fetch_segment,
@@ -108,12 +109,10 @@ def _setup_redirect(request):
 
 def _search_error_context(request, search_error: str | None = None) -> dict:
     client = _api_client(request)
-    tiles, stat_error = fetch_overview_stats(client=client)
-    return {
-        'overview_stats': tiles,
-        'stat_error': stat_error,
-        'search_error': search_error or '',
-    }
+    rank_sort = (request.GET.get('rank_sort') or '').strip()
+    context = fetch_home_dashboard(client=client, rank_sort=rank_sort)
+    context['search_error'] = search_error or ''
+    return context
 
 
 def _error_response(request, exc: SponsorBlockApiError, *, message: str | None = None):
