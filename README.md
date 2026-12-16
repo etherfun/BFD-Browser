@@ -67,26 +67,6 @@ docker compose up --build -d
 
 > `/settings/api/` 仅接受 `http://` 或 `https://`, 最长 2048 个 ASCII 安全字符, 禁止账号密码, 查询参数与片段. 保存仅写入当前浏览器 HttpOnly Cookie.
 
-## 测试
-
-```sh
-python manage.py test browser -v 2
-```
-
-基于 Django `SimpleTestCase` 与 mock HTTP, 不访问真实网络, 不依赖数据库.
-
-## API 兼容性与已知限制
-
-以下为 2026-12-15 对社区镜像 `https://bsb.mugendaimewtype.com/api` 的一次探测记录 (仅供参考):
-
-| 接口 | 结果 | 说明 |
-| --- | --- | --- |
-| `searchSegments`, `segmentInfo`, `userInfo`, `userStats`, `communityStats`, `contributionStats` | 可用 | 支撑视频, UUID, 用户页与首页概览回退 |
-| `userID`, `lockCategories`, `getTotalStats`, `getDaysSavedFormatted`, `getTopUsers`, `getTopCategoryUsers` | 404 | 用户名搜索不可用; 锁定分组为空; 兼容统计接口返回远程 404 |
-
-- `searchSegments` 服务端页码从 0 开始 (界面从 1 开始自动换算); 未选动作类型时显式请求 `skip` / `mute` / `full` / `poi` (不含已被拒绝的 `chapter`); 分类新增 `aigc` (`AIGC 内容`).
-- 无全局最近片段接口; 用户 ID 页展示 `contributionStats.recentSubmissions` (最多 10 条, 不可用时回退单条 `lastSegmentID`).
-
 ## 路由
 
 - 页面: `/`, `/video/<videoid>/`, `/userid/<userid>/`, `/username/<username>/`, `/uuid/<uuid>/`, `/settings/api/`
