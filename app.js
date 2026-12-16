@@ -563,6 +563,43 @@
         '</div>';
     }
 
+    function communityOverviewTiles(community) {
+        if (!community || typeof community !== 'object' || !community.totals || typeof community.totals !== 'object') return [];
+        const totals = community.totals;
+        const today = asText(community.today);
+        const suffix = today ? ' (' + today + ')' : '';
+        const communityTiles = [];
+        if (totals.savedMs !== undefined && totals.savedMs !== null) {
+            const days2 = asFloat(totals.savedMs) / 86400000;
+            communityTiles.push({ label: '今日共省', value: days2.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' 天', hint: '社区今日统计的节省时间' + suffix });
+        }
+        if (totals.skips !== undefined && totals.skips !== null) {
+            communityTiles.push({ label: '今日跳过', value: fmtNumber(totals.skips) + ' 次', hint: '社区今日统计的跳过次数' + suffix });
+        }
+        if (totals.contributors !== undefined && totals.contributors !== null) {
+            communityTiles.push({ label: '今日贡献者', value: fmtNumber(totals.contributors) + ' 人', hint: '社区今日参与贡献的用户数' + suffix });
+        }
+        return communityTiles;
+    }
+
+    function todayStatsSectionHtml(todayTiles) {
+        if (!todayTiles.length) return '';
+        const cards = '<div class="overview-grid">' + todayTiles.map(function (stat) {
+            let iconName = 'users';
+            if (stat.label.indexOf('省') >= 0) iconName = 'clock';
+            else if (stat.label.indexOf('跳过') >= 0 || stat.label.indexOf('提交') >= 0) iconName = 'skip';
+            return '<div class="overview-card"' + (stat.hint ? ' title="' + esc(stat.hint) + '"' : '') + '>' +
+                '<div class="overview-head"><span class="overview-icon">' + icon(iconName) + '</span><span>' + esc(stat.label) + '</span></div>' +
+                '<div class="overview-value">' + esc(stat.value) + '</div>' +
+                (stat.hint ? '<div class="overview-hint">' + esc(stat.hint) + '</div>' : '') +
+            '</div>';
+        }).join('') + '</div>';
+        return '<section class="page-section glass glow-border" id="todaySection">' +
+            '<div class="section-head"><h2 class="section-title">今日数据</h2><span class="section-sub">社区今日实时统计</span></div>' +
+            cards +
+        '</section>';
+    }
+
     function overviewSectionHtml(tiles, errorMessage) {
         if (!tiles.length && !errorMessage) return '';
         let cards = '';
@@ -661,31 +698,27 @@
                 /* fall through to communityStats */
             }
         }
+        let usedCommunityFallback = false;
         if (!tiles.length && !daysText) {
             try {
                 const community = await apiGet('communityStats', {});
-                if (community && typeof community === 'object' && community.totals && typeof community.totals === 'object') {
-                    const totals = community.totals;
-                    const today = asText(community.today);
-                    const suffix = today ? ' (' + today + ')' : '';
-                    const communityTiles = [];
-                    if (totals.savedMs !== undefined && totals.savedMs !== null) {
-                        const days2 = asFloat(totals.savedMs) / 86400000;
-                        communityTiles.push({ label: '今日共省', value: days2.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' 天', hint: '社区今日统计的节省时间' + suffix });
-                    }
-                    if (totals.skips !== undefined && totals.skips !== null) {
-                        communityTiles.push({ label: '今日跳过', value: fmtNumber(totals.skips) + ' 次', hint: '社区今日统计的跳过次数' + suffix });
-                    }
-                    if (totals.contributors !== undefined && totals.contributors !== null) {
-                        communityTiles.push({ label: '今日贡献者', value: fmtNumber(totals.contributors) + ' 人', hint: '社区今日参与贡献的用户数' + suffix });
-                    }
-                    if (communityTiles.length) {
-                        tiles.push.apply(tiles, communityTiles);
-                        errors.length = 0;
-                    }
+                const communityTiles = communityOverviewTiles(community);
+                if (communityTiles.length) {
+                    tiles.push.apply(tiles, communityTiles);
+                    usedCommunityFallback = true;
+                    errors.length = 0;
                 }
             } catch (error) {
                 /* keep the upstream statistics warning */
+            }
+        }
+
+        let todayTiles = [];
+        if (tiles.length && !usedCommunityFallback) {
+            try {
+                todayTiles = communityOverviewTiles(await apiGet('communityStats', {}));
+            } catch (error) {
+                /* today stats are optional */
             }
         }
 
@@ -721,7 +754,7 @@
                 });
         }
 
-        return { tiles: tiles, errorMessage: errors.length ? STATS_ERROR_MESSAGE : '', categories: categories, history: history };
+        return { tiles: tiles, todayTiles: todayTiles, errorMessage: errors.length ? STATS_ERROR_MESSAGE : '', categories: categories, history: history };
     }
 
     async function fetchLeaderboard(sort) {
@@ -813,6 +846,7 @@
                 '<p class="search-note">本站通过 SponsorBlock 兼容 API 按需获取数据, 支持按视频 ID, 用户名, 用户 ID 或片段 UUID 检索. 受 API 限制, 不提供全站最近片段列表.</p>' +
             '</section>' +
             '<div id="overviewSlot"></div>' +
+            '<div id="todaySlot"></div>' +
             '<div id="leaderboardSlot"></div>' +
             '<div id="communitySlot"></div>' +
             '<section class="page-section glass glow-border home-guide">' +
@@ -863,6 +897,8 @@
             currentRows = results[1];
             const slot = document.getElementById('overviewSlot');
             if (slot) slot.outerHTML = overviewSectionHtml(overview.tiles, overview.errorMessage);
+            const todaySlot = document.getElementById('todaySlot');
+            if (todaySlot) todaySlot.outerHTML = todayStatsSectionHtml(overview.todayTiles);
             renderLeaderboard(currentRows, activeSort, false);
             const communitySlot = document.getElementById('communitySlot');
             if (communitySlot) communitySlot.outerHTML = communityDetailsSectionHtml(overview.categories, overview.history);
