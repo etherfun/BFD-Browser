@@ -1308,7 +1308,40 @@
             '</div>';
     }
 
-    function segmentRowHtml(raw, summary) {
+    async function fetchActiveSegmentUuids(videoId) {
+        if (!videoId) return null;
+        try {
+            const items = await apiGet('skipSegments', {
+                videoID: videoId,
+                categories: expandCategoryKeys(CATEGORY_KEYS),
+                actionTypes: ACTION_KEYS,
+            });
+            if (!Array.isArray(items)) return null;
+            const set = new Set();
+            items.forEach(function (item) {
+                if (item && typeof item === 'object' && asText(item.UUID)) {
+                    set.add(asText(item.UUID));
+                }
+            });
+            return set;
+        } catch (error) {
+            if (error instanceof ApiError && error.pageStatus === 404) return new Set();
+            return null;
+        }
+    }
+
+    function segmentHiddenInfo(raw, activeUuids) {
+        const hidden = asInt(raw && raw.hidden, 0);
+        const uuid = asText(raw && raw.UUID);
+        if (hidden === 2) return { text: '❌', title: '该片段被自动审核机制隐藏' };
+        if (hidden) return { text: '❌', title: '该片段因视频时长变化被隐藏' };
+        if (activeUuids && uuid && !activeUuids.has(uuid)) {
+            return { text: '✅', title: '未在 skipSegments 中返回 (已隐藏或未生效)' };
+        }
+        return { text: '—', title: '' };
+    }
+
+    function segmentRowHtml(raw, summary, activeUuids) {
         const uuid = asText(raw.UUID);
         const userId = asText(raw.userID);
         const start = asFloat(raw.startTime);
@@ -1316,14 +1349,11 @@
         const category = asText(raw.category);
         const action = asText(raw.actionType);
         const description = asText(raw.description);
-        const hidden = asInt(raw.hidden, 0);
+        const hiddenInfo = segmentHiddenInfo(raw, activeUuids);
         const shadow = asInt(raw.shadowHidden, 0);
         const locked = asInt(raw.locked, 0);
         const customName = summary && summary.customName ? summary.customName : '';
         const vip = Boolean(summary && summary.vip);
-        let hiddenTitle = '';
-        if (hidden === 2) hiddenTitle = '该片段被自动审核机制隐藏';
-        else if (hidden) hiddenTitle = '该片段因视频时长变化被隐藏';
         const votes = esc(asInt(raw.votes, 0)) +
             (locked ? ' <span title="该片段被 VIP 锁定">🔒</span>' : '') +
             (vip ? ' <span title="该用户为 VIP">👑</span>' : '');
@@ -1354,19 +1384,19 @@
             '<td class="text-nowrap">' + esc(asInt(raw.views, 0)) + '</td>' +
             '<td><span' + (description ? ' title="' + esc(description) + '"' : '') + '>' + esc(categoryLabel(category)) + '</span></td>' +
             '<td class="text-nowrap"><span' + (action ? ' title="' + esc(action) + '"' : '') + '>' + esc(actionIcon(action)) + '</span></td>' +
-            '<td class="text-nowrap"><span' + (hidden ? ' title="' + esc(hiddenTitle) + '"' : '') + '>' + (hidden ? '❌' : '—') + '</span></td>' +
+            '<td class="text-nowrap"><span' + (hiddenInfo.title ? ' title="' + esc(hiddenInfo.title) + '"' : '') + '>' + hiddenInfo.text + '</span></td>' +
             '<td class="text-nowrap"><span' + (shadow ? ' title="该片段已被伪隐藏"' : '') + '>' + (shadow ? '❌' : '—') + '</span></td>' +
             '<td>' + uuidCell + '</td>' +
             '<td>' + usernameCell + '</td>' +
         '</tr>';
     }
 
-    function segmentAreaHtml(data, page, totalPages, totalCount, basePath, filters, summaries) {
+    function segmentAreaHtml(data, page, totalPages, totalCount, basePath, filters, summaries, activeUuids) {
         const segments = Array.isArray(data.segments) ? data.segments : [];
         const rows = segments.length
             ? segments.map(function (raw) {
                 const summary = summaries ? summaries[asText(raw.userID)] : null;
-                return segmentRowHtml(raw, summary);
+                return segmentRowHtml(raw, summary, activeUuids);
             }).join('')
             : '<tr><td colspan="12" class="empty-state">没有符合条件的片段</td></tr>';
         let nav = '';
@@ -1440,7 +1470,7 @@
         setFilterError(data.filterError);
         const summaries = await resolveUserSummaries((data.segments || []).map(function (raw) { return raw.userID; }));
         if (token !== currentToken || seq !== state.loadSeq) return;
-        area.innerHTML = segmentAreaHtml(data, state.page, totalPages, data.totalCount, basePath, state.filters, summaries);
+        area.innerHTML = segmentAreaHtml(data, state.page, totalPages, data.totalCount, basePath, state.filters, summaries, state.activeUuids);
         const currentCountEl = document.getElementById('video-current-count');
         if (currentCountEl) currentCountEl.textContent = String(data.totalCount);
         bindPagination(area, state, loadPage);
@@ -1486,7 +1516,7 @@
         }
         document.title = videoId + ' | BFD Browser';
         const filters = parseFiltersFromRoute(route.query);
-        const state = { videoId: videoId, filters: filters, page: parsePageFromRoute(route.query), loadSeq: 0 };
+        const state = { videoId: videoId, filters: filters, page: parsePageFromRoute(route.query), loadSeq: 0, activeUuids: null };
         const basePath = 'video/' + encodeURIComponent(videoId);
         setApp(loadingHtml('正在加载视频片段...'));
 
@@ -1496,9 +1526,11 @@
         try {
             const pagePromise = fetchSegmentPage(videoId, filters, state.page);
             const lockPromise = fetchLockGroups(videoId);
+            const activePromise = fetchActiveSegmentUuids(videoId);
             const totalPromise = filtersActive(filters) ? fetchTotalCount(videoId) : null;
             pageData = await pagePromise;
             lockGroups = await lockPromise;
+            state.activeUuids = await activePromise;
             totalSubmissions = filtersActive(filters) ? await totalPromise : pageData.totalCount;
         } catch (error) {
             if (token !== currentToken) return;
@@ -1539,7 +1571,7 @@
                 '</div></div>' +
             '</div>' +
             filterCardHtml(filters) +
-            '<div id="segmentArea">' + segmentAreaHtml(pageData, state.page, totalPages, pageData.totalCount, basePath, filters, summaries) + '</div>'
+            '<div id="segmentArea">' + segmentAreaHtml(pageData, state.page, totalPages, pageData.totalCount, basePath, filters, summaries, state.activeUuids) + '</div>'
         );
 
         const area = document.getElementById('segmentArea');
@@ -1850,19 +1882,16 @@
         '<p class="search-note">未获取到该用户的详细资料, 可点击用户 ID 查看.</p>';
     }
 
-    function uuidSegmentInfoHtml(segment, submitter) {
+    function uuidSegmentInfoHtml(segment, submitter, activeUuids) {
         const start = asFloat(segment.startTime);
         const end = asFloat(segment.endTime);
         const category = asText(segment.category);
         const action = asText(segment.actionType);
-        const hidden = asInt(segment.hidden, 0);
+        const hiddenInfo = segmentHiddenInfo(segment, activeUuids);
         const shadow = asInt(segment.shadowHidden, 0);
         const locked = asInt(segment.locked, 0);
         const vip = Boolean(submitter && asInt(submitter.vip, 0) !== 0);
         const videoDuration = asFloat(segment.videoDuration);
-        let hiddenTitle = '';
-        if (hidden === 2) hiddenTitle = '该片段被自动审核机制隐藏';
-        else if (hidden) hiddenTitle = '该片段因视频时长变化被隐藏';
         return '<div class="section-head"><h2 class="section-title">片段信息</h2></div>' +
             '<div class="user-stats user-stats--zh uuid-segment-stats">' +
                 '<div class="user-stat-tile"><div class="user-stat-label">提交时间</div><div class="user-stat-value">' + esc(fmtSubmitted(segment.timeSubmitted)) + '</div></div>' +
@@ -1874,7 +1903,7 @@
                     '<div><div class="user-stat-label">票数</div><div class="user-stat-value">' + esc(asInt(segment.votes, 0)) +
                         (locked ? '<span title="该片段被 VIP 锁定">🔒</span>' : '') + (vip ? '<span title="该用户为 VIP">👑</span>' : '') + '</div></div>' +
                     '<div><div class="user-stat-label">观看</div><div class="user-stat-value">' + esc(asInt(segment.views, 0)) + '</div></div>' +
-                    '<div><div class="user-stat-label">隐藏</div><div class="user-stat-value"><span' + (hidden ? ' title="' + esc(hiddenTitle) + '"' : '') + '>' + (hidden ? '❌' : '—') + '</span></div></div>' +
+                    '<div><div class="user-stat-label">隐藏</div><div class="user-stat-value"><span' + (hiddenInfo.title ? ' title="' + esc(hiddenInfo.title) + '"' : '') + '>' + hiddenInfo.text + '</span></div></div>' +
                     '<div><div class="user-stat-label">伪隐藏</div><div class="user-stat-value"><span' + (shadow ? ' title="该片段已被伪隐藏"' : '') + '>' + (shadow ? '❌' : '—') + '</span></div></div>' +
                 '</div></div>' +
                 '<div class="user-stat-tile user-stat-tile--span-2"><div class="user-stat-label">User Agent</div><div class="user-stat-value">' + (esc(asText(segment.userAgent)) || '—') + '</div></div>' +
@@ -1889,7 +1918,7 @@
         }
         document.title = uuid + ' | BFD Browser';
         const filters = parseFiltersFromRoute(route.query);
-        const state = { videoId: '', filters: filters, page: parsePageFromRoute(route.query), loadSeq: 0 };
+        const state = { videoId: '', filters: filters, page: parsePageFromRoute(route.query), loadSeq: 0, activeUuids: null };
         const basePath = 'uuid/' + encodeURIComponent(uuid);
         setApp(loadingHtml('正在加载片段详情...'));
 
@@ -1926,17 +1955,19 @@
         try {
             const submitterPromise = userId ? fetchUserInfo(userId) : Promise.resolve(null);
             const lockPromise = linkable ? fetchLockGroups(videoId) : Promise.resolve(lockGroups);
+            const activePromise = linkable ? fetchActiveSegmentUuids(videoId) : Promise.resolve(null);
             let pagePromise = Promise.resolve(pageData);
             let totalPromise = Promise.resolve(0);
             if (linkable) {
                 pagePromise = fetchSegmentPage(videoId, filters, state.page);
                 totalPromise = filtersActive(filters) ? fetchTotalCount(videoId) : null;
             }
-            const results = await Promise.all([submitterPromise, lockPromise, pagePromise, totalPromise]);
+            const results = await Promise.all([submitterPromise, lockPromise, activePromise, pagePromise, totalPromise]);
             submitter = results[0] && typeof results[0] === 'object' ? results[0] : null;
             lockGroups = results[1] || lockGroups;
-            pageData = results[2] || pageData;
-            totalSubmissions = filtersActive(filters) ? (results[3] || 0) : pageData.totalCount;
+            state.activeUuids = results[2];
+            pageData = results[3] || pageData;
+            totalSubmissions = filtersActive(filters) ? (results[4] || 0) : pageData.totalCount;
         } catch (error) {
             if (token !== currentToken) return;
             showApiErrorPage(error);
@@ -1979,7 +2010,7 @@
             ? '<div class="section-head"><h2 class="section-title">提交者</h2></div>' + useridDetailsHtml(submitter)
             : '<div class="section-head"><h2 class="section-title">提交者</h2></div>' + submitterFallbackHtml(userId);
         const tableHtml = linkable
-            ? filterCardHtml(filters) + '<div id="segmentArea">' + segmentAreaHtml(pageData, state.page, totalPages, pageData.totalCount, basePath, filters, summaries) + '</div>'
+            ? filterCardHtml(filters) + '<div id="segmentArea">' + segmentAreaHtml(pageData, state.page, totalPages, pageData.totalCount, basePath, filters, summaries, state.activeUuids) + '</div>'
             : '';
 
         setApp(
@@ -1999,7 +2030,7 @@
             '</div>' +
             '<div class="row layout-row">' +
                 '<div class="col-12 col-md-6 col-lg-5"><div class="page-section glass glow-border h-100">' + player + '</div></div>' +
-                '<div class="col-12 col-md-6 col-lg-7 min-w-0"><div class="page-section glass glow-border h-100">' + uuidSegmentInfoHtml(segment, submitter) + '</div></div>' +
+                '<div class="col-12 col-md-6 col-lg-7 min-w-0"><div class="page-section glass glow-border h-100">' + uuidSegmentInfoHtml(segment, submitter, state.activeUuids) + '</div></div>' +
             '</div>' +
             '<div class="row layout-row">' +
                 '<div class="col-12 col-lg-6"><div class="page-section glass glow-border h-100">' + videoDetails + '</div></div>' +
