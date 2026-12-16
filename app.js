@@ -1,12 +1,14 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
-/* BFD Browser static edition: browser-side SponsorBlock API viewer. */
+/* BFD Browser: browser-side SponsorBlock API viewer. */
 (function () {
     'use strict';
 
     const API_KEY = 'bfd_api_base';
-    const THEME_KEY = 'bfd_theme';
     const PAGE_SIZE = 10;
     const DEFAULT_TITLE = 'BFD Browser | 我将闪电般空降 · 片段查看器';
+    const NOT_FOUND_MESSAGE = "Whatever you just tried to look for couldn't be found";
+    const API_BASE_ERROR = 'API 地址无效. 请输入以 http:// 或 https:// 开头的服务器地址, 不能包含账号密码, 查询参数或片段; 只支持 ASCII 字母, 数字以及 . _ ~ : / % [ ] - 等安全字符.';
+    const STATS_ERROR_MESSAGE = '部分平台统计暂时无法从 SponsorBlock API 获取.';
 
     const CATEGORIES = [
         ['sponsor', '赞助/恰饭'],
@@ -34,17 +36,15 @@
     const CATEGORY_LABELS = Object.fromEntries(CATEGORIES);
     const ACTION_LABELS = Object.fromEntries(ACTIONS);
     const ACTION_ICONS = { skip: '⏭️', mute: '🔇', full: '♾️', poi: '✨️' };
-    const STATUS_OPTIONS = [['', '全部'], ['true', '包含'], ['false', '排除']];
     const SUBMISSION_STATUS = { visible: '正常生效', hidden: '已隐藏' };
 
     const appEl = document.getElementById('app');
-    const footerApiEl = document.getElementById('footerApi');
-    const themeToggle = document.getElementById('themeToggle');
-    const themeIcon = document.getElementById('themeIcon');
-    const themeLabel = document.getElementById('themeLabel');
+    const footerBadge = document.getElementById('footerBadge');
+    const footerApi = document.getElementById('footerApi');
+    const footerApiLink = document.getElementById('footerApiLink');
 
     let currentToken = 0;
-    let videoState = null;
+    const userInfoCache = new Map();
 
     /* ------------------------------------------------------------------ */
     /* Basic helpers                                                       */
@@ -75,8 +75,8 @@
         return asInt(value, 0).toLocaleString('en-US');
     }
 
-    function fmtOneDecimal(value) {
-        return asFloat(value).toFixed(1);
+    function fmtFixed(value, digits) {
+        return asFloat(value).toFixed(digits);
     }
 
     function fmtTimecode(value) {
@@ -108,6 +108,11 @@
 
     function isBvid(value) {
         return /^BV[0-9A-Za-z]{10}$/.test(asText(value));
+    }
+
+    function isLinkableVideoId(value) {
+        const text = asText(value);
+        return Boolean(text) && text.indexOf('/') < 0;
     }
 
     function extractVideoId(rawValue) {
@@ -160,34 +165,44 @@
         return rows.map(function (item) { return { key: item[0], label: labelFor(item[0]), count: item[1] }; });
     }
 
+    function parseWarningReasons(raw) {
+        if (typeof raw === 'string') {
+            const value = raw.trim();
+            return value ? [value] : [];
+        }
+        if (Array.isArray(raw)) {
+            return raw.map(function (item) { return asText(item).trim(); }).filter(Boolean);
+        }
+        if (raw) return [asText(raw)];
+        return [];
+    }
+
+    function icon(name) {
+        return '<svg class="icon" aria-hidden="true"><use href="#i-' + name + '"></use></svg>';
+    }
+
     /* ------------------------------------------------------------------ */
     /* API base configuration                                              */
     /* ------------------------------------------------------------------ */
 
     function validateApiBase(rawValue) {
         const text = asText(rawValue).trim();
-        if (!text) return { ok: false, error: '请填写 API 地址.' };
         if (text.length > 2048) return { ok: false, error: 'API 地址过长, 最多 2048 个字符.' };
-        if (/\s/.test(text)) return { ok: false, error: 'API 地址不能包含空白字符.' };
-        let candidate = text;
-        if (!/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(candidate)) candidate = 'https://' + candidate;
+        if (!text) return { ok: false, error: API_BASE_ERROR };
+        if (/[\s\u0000-\u001f\u007f]/.test(text)) return { ok: false, error: API_BASE_ERROR };
+        if (!/^[A-Za-z0-9._~:/%\[\]-]+$/.test(text)) return { ok: false, error: API_BASE_ERROR };
         let url;
         try {
-            url = new URL(candidate);
+            url = new URL(text);
         } catch (error) {
-            return { ok: false, error: 'API 地址格式无效, 请填写 http:// 或 https:// 开头的服务器源站或完整 API 地址.' };
+            return { ok: false, error: API_BASE_ERROR };
         }
-        if (url.protocol !== 'http:' && url.protocol !== 'https:') {
-            return { ok: false, error: 'API 地址只支持 http:// 或 https://.' };
-        }
-        if (!url.hostname) {
-            return { ok: false, error: 'API 地址缺少主机名.' };
-        }
-        if (url.username || url.password || url.search || url.hash) {
-            return { ok: false, error: 'API 地址不能包含账号密码, 查询参数或片段.' };
-        }
+        if (url.protocol !== 'http:' && url.protocol !== 'https:') return { ok: false, error: API_BASE_ERROR };
+        if (!url.hostname) return { ok: false, error: API_BASE_ERROR };
+        if (url.username || url.password || url.search || url.hash) return { ok: false, error: API_BASE_ERROR };
         let path = (url.pathname || '').replace(/\/+$/, '');
         if (!path) path = '/api';
+        if (!path.startsWith('/')) return { ok: false, error: API_BASE_ERROR };
         const value = url.protocol.toLowerCase() + '//' + url.host.toLowerCase() + path;
         if (value.length > 2048) return { ok: false, error: 'API 地址过长, 最多 2048 个字符.' };
         if (window.location.protocol === 'https:' && url.protocol === 'http:' &&
@@ -203,7 +218,6 @@
             if (!raw) return '';
             const result = validateApiBase(raw);
             if (!result.ok) return '';
-            if (window.location.protocol === 'https:' && result.value.startsWith('http://')) return '';
             return result.value;
         } catch (error) {
             return '';
@@ -230,9 +244,8 @@
             super(message);
             const opts = options || {};
             this.name = 'ApiError';
-            this.status = opts.status || 0;
-            this.code = opts.code || '';
-            this.title = opts.title || '';
+            this.upstreamStatus = opts.upstreamStatus || 0;
+            this.pageStatus = opts.pageStatus || 503;
         }
     }
 
@@ -257,12 +270,12 @@
 
     async function apiGet(endpoint, params) {
         const base = getStoredApi();
-        if (!base) throw new ApiError('尚未配置 API 地址.', { code: 'NO_API', title: '尚未配置 API 接口' });
+        if (!base) throw new ApiError('无法从 SponsorBlock API 获取数据: 无法连接 SponsorBlock API.', { pageStatus: 503 });
         let url;
         try {
             url = buildApiUrl(base, endpoint, params);
         } catch (error) {
-            throw new ApiError('API 地址无效, 请检查后重新保存.', { title: 'API 地址无效' });
+            throw new ApiError('无法从 SponsorBlock API 获取数据: 无法连接 SponsorBlock API.', { pageStatus: 503 });
         }
         let response;
         try {
@@ -273,78 +286,68 @@
                 credentials: 'omit',
             });
         } catch (error) {
-            throw new ApiError(
-                '无法连接 API 服务. 请检查 API 地址是否正确, 网络是否可用, 以及该 API 是否允许跨域 (CORS) 和 HTTPS 访问.',
-                { code: 'NETWORK', title: '无法连接 API' }
-            );
+            throw new ApiError('无法从 SponsorBlock API 获取数据: 无法连接 SponsorBlock API.', { pageStatus: 503 });
         }
         let raw = '';
         try {
             raw = await response.text();
         } catch (error) {}
-        let data = null;
-        if (raw) {
-            try {
-                data = JSON.parse(raw);
-            } catch (error) {
-                if (response.ok) {
-                    throw new ApiError('API 返回了非 JSON 响应, 请检查 API 地址是否正确.', { status: response.status, title: 'API 响应无效' });
-                }
-            }
-        }
         if (!response.ok) {
-            const snippet = raw && raw.length < 300 && data === null ? raw.trim() : '';
-            let message;
             if (response.status === 404) {
-                message = 'API 返回 404: 未找到对应数据.';
-            } else if (response.status === 400) {
-                message = 'API 拒绝了请求参数 (HTTP 400).' + (snippet ? ' ' + snippet.slice(0, 160) : '');
-            } else if (response.status === 401 || response.status === 403) {
-                message = 'API 拒绝访问 (HTTP ' + response.status + ').';
-            } else if (response.status === 429) {
-                message = 'API 请求过于频繁 (HTTP 429), 请稍后再试.';
-            } else {
-                message = 'API 请求失败 (HTTP ' + response.status + ').';
+                throw new ApiError('无法从 SponsorBlock API 获取数据: 请求的数据不存在或当前不可用.', { upstreamStatus: 404, pageStatus: 404 });
             }
-            throw new ApiError(message, { status: response.status, title: response.status === 404 ? '未找到内容' : 'API 请求失败' });
+            if (response.status === 400) {
+                throw new ApiError('无法从 SponsorBlock API 获取数据: API 拒绝了请求, 请检查输入参数.', { upstreamStatus: 400, pageStatus: 400 });
+            }
+            throw new ApiError('无法从 SponsorBlock API 获取数据: API 暂时不可用 (HTTP ' + response.status + ').', { upstreamStatus: response.status, pageStatus: 503 });
         }
-        return data;
+        if (!raw) return null;
+        try {
+            return JSON.parse(raw);
+        } catch (error) {
+            throw new ApiError('无法从 SponsorBlock API 获取数据: 无法连接 SponsorBlock API.', { pageStatus: 503 });
+        }
     }
 
-    function friendlyError(error) {
-        if (error instanceof ApiError) return error.message;
-        return '发生未知错误, 请稍后重试.';
+    async function fetchUserInfo(userId) {
+        const key = asText(userId);
+        if (!key) return null;
+        if (!userInfoCache.has(key)) {
+            const promise = apiGet('userInfo', { publicUserID: key }).then(function (info) {
+                return info && typeof info === 'object' ? info : null;
+            }).catch(function () {
+                return null;
+            });
+            userInfoCache.set(key, promise);
+        }
+        return userInfoCache.get(key);
     }
 
-    function errorTitle(error) {
-        if (error instanceof ApiError && error.title) return error.title;
-        if (error instanceof ApiError && error.status === 404) return '未找到内容';
-        if (error instanceof ApiError && error.code === 'NO_API') return '尚未配置 API 接口';
-        return '加载失败';
+    async function resolveUserSummaries(userIds) {
+        const unique = [];
+        userIds.forEach(function (id) {
+            const text = asText(id);
+            if (text && unique.indexOf(text) < 0) unique.push(text);
+        });
+        const result = {};
+        await Promise.all(unique.map(async function (id) {
+            const info = await fetchUserInfo(id);
+            if (!info) {
+                result[id] = { customName: '', vip: false };
+                return;
+            }
+            const infoId = asText(info.userID) || id;
+            const rawName = asText(info.userName);
+            result[id] = {
+                customName: rawName && rawName !== infoId ? rawName : '',
+                vip: asInt(info.vip, 0) !== 0,
+            };
+        }));
+        return result;
     }
 
     /* ------------------------------------------------------------------ */
-    /* Theme                                                               */
-    /* ------------------------------------------------------------------ */
-
-    function currentTheme() {
-        return document.documentElement.dataset.theme === 'light' ? 'light' : 'dark';
-    }
-
-    function paintTheme(theme) {
-        document.documentElement.dataset.theme = theme;
-        if (themeIcon) themeIcon.textContent = theme === 'light' ? '☀' : '☾';
-        if (themeLabel) themeLabel.textContent = theme === 'light' ? '亮色' : '暗色';
-    }
-
-    function toggleTheme() {
-        const next = currentTheme() === 'dark' ? 'light' : 'dark';
-        paintTheme(next);
-        try { localStorage.setItem(THEME_KEY, next); } catch (error) {}
-    }
-
-    /* ------------------------------------------------------------------ */
-    /* Routing                                                             */
+    /* Routing and page chrome                                             */
     /* ------------------------------------------------------------------ */
 
     function parseRoute() {
@@ -358,9 +361,11 @@
         } catch (error) {
             segments = [];
         }
+        const name = segments[0] || 'home';
+        const arg = name === 'username' ? segments.slice(1).join('/') : (segments[1] || '');
         return {
-            name: segments[0] || 'home',
-            arg: segments[1] || '',
+            name: name,
+            arg: arg,
             query: new URLSearchParams(queryPart),
             raw: raw,
         };
@@ -372,7 +377,9 @@
             const params = new URLSearchParams();
             Object.keys(query).forEach(function (key) {
                 const value = query[key];
-                if (value !== undefined && value !== null && value !== '') params.set(key, value);
+                if (value === undefined || value === null || value === '') return;
+                if (Array.isArray(value)) value.forEach(function (item) { params.append(key, item); });
+                else params.set(key, value);
             });
             const text = params.toString();
             if (text) hash += '?' + text;
@@ -381,11 +388,8 @@
     }
 
     function navigate(hash) {
-        if (location.hash === hash) {
-            renderRoute();
-        } else {
-            location.hash = hash;
-        }
+        if (location.hash === hash) renderRoute();
+        else location.hash = hash;
     }
 
     function safeNext(value) {
@@ -402,51 +406,74 @@
         return buildHash('settings', query);
     }
 
-    function updateChrome(routeName) {
-        document.querySelectorAll('[data-nav]').forEach(function (link) {
-            const active = link.getAttribute('data-nav') === routeName;
-            link.classList.toggle('is-active', active);
-            if (active) link.setAttribute('aria-current', 'page');
-            else link.removeAttribute('aria-current');
-        });
-        const api = getStoredApi();
-        if (footerApiEl) footerApiEl.textContent = api ? 'API: ' + api : '尚未配置 API';
-    }
-
     function setApp(html) {
         if (appEl) appEl.innerHTML = html;
     }
 
-    function stateBox(text) {
-        return '<div class="state-box" role="status"><span class="spinner" aria-hidden="true"></span><span>' + esc(text) + '</span></div>';
+    function updateFooter() {
+        const api = getStoredApi();
+        if (footerBadge) footerBadge.hidden = !api;
+        if (footerApi) footerApi.hidden = !api;
+        if (footerApiLink) {
+            if (api) {
+                footerApiLink.textContent = api;
+                footerApiLink.href = api;
+            } else {
+                footerApiLink.textContent = '';
+                footerApiLink.removeAttribute('href');
+            }
+        }
     }
 
-    function errorBoxHtml(error, options) {
+    function loadingHtml(text) {
+        return '<div class="page-section glass glow-border"><div class="empty-state">' + esc(text) + '</div></div>';
+    }
+
+    function errorCardHtml(options) {
         const opts = options || {};
-        const status = opts.code !== undefined ? opts.code : (error instanceof ApiError && error.status ? String(error.status) : '!');
-        const title = opts.title || errorTitle(error);
-        const message = opts.message || friendlyError(error);
-        const retry = opts.retry === false ? '' : '<button type="button" class="btn btn-primary btn-small" data-retry>重试</button>';
-        const settingsLink = opts.settings === false ? '' : '<a class="btn btn-secondary btn-small" href="#/settings">API 设置</a>';
-        return '<div class="error-box" role="alert">' +
-            '<div class="error-glyph" aria-hidden="true">' + esc(status) + '</div>' +
-            '<div class="error-body">' +
-            '<h1 class="error-title">' + esc(title) + '</h1>' +
-            '<p class="error-text">' + esc(message) + '</p>' +
-            '<div class="error-actions">' + retry +
-            '<a class="btn btn-secondary btn-small" href="#/">返回首页</a>' +
-            settingsLink +
-            '</div></div></div>';
+        return '<div class="page-section glass glow-border error-card">' +
+            '<div class="error-glyph" aria-hidden="true">' + esc(opts.glyph || '!') + '</div>' +
+            '<div class="error-copy">' +
+                '<div class="hero-label">' + esc(opts.label || '请求未完成') + '</div>' +
+                '<h1 class="error-title">' + esc(opts.title || '请求出错') + '</h1>' +
+                '<p class="error-message">' + esc(opts.message || '请求未能完成, 请稍后再试.') + '</p>' +
+                '<a href="#/" class="btn btn-primary">返回首页' + icon('arrow-right') + '</a>' +
+            '</div>' +
+        '</div>';
     }
 
-    function showErrorPage(error, options) {
-        setApp('<div class="page">' + errorBoxHtml(error, options) + '</div>');
+    function showNotFoundPage() {
+        document.title = 'Not Found | BFD Browser';
+        setApp(errorCardHtml({
+            glyph: '404',
+            label: '页面未找到',
+            title: '404 · 页面未找到',
+            message: NOT_FOUND_MESSAGE,
+        }));
+        updateFooter();
+    }
+
+    function showApiErrorPage(error) {
+        if (error instanceof ApiError && error.pageStatus === 404) {
+            showNotFoundPage();
+            return;
+        }
+        const status = error instanceof ApiError && error.pageStatus ? String(error.pageStatus) : '503';
+        const message = error instanceof ApiError ? error.message : '无法从 SponsorBlock API 获取数据: 无法连接 SponsorBlock API.';
+        document.title = 'Error | BFD Browser';
+        setApp(errorCardHtml({
+            glyph: status,
+            label: '请求未完成',
+            title: '请求出错 (' + status + ')',
+            message: message,
+        }));
+        updateFooter();
     }
 
     async function renderRoute() {
         const token = ++currentToken;
         const route = parseRoute();
-        updateChrome(route.name);
+        updateFooter();
         const api = getStoredApi();
         if (!api && route.name !== 'settings') {
             const nextHash = location.hash && location.hash.startsWith('#/') && !location.hash.startsWith('#/settings')
@@ -459,7 +486,7 @@
 
         if (route.name === 'home') {
             document.title = DEFAULT_TITLE;
-            renderHome();
+            await renderHome(token);
             return;
         }
         if (route.name === 'settings') {
@@ -475,62 +502,162 @@
             await renderUserRoute(route, token);
             return;
         }
+        if (route.name === 'username') {
+            await renderUsernameRoute(route, token);
+            return;
+        }
         if (route.name === 'uuid') {
             await renderUuidRoute(route, token);
             return;
         }
-        document.title = '页面未找到 | BFD Browser';
-        setApp('<div class="page">' + errorBoxHtml(
-            new ApiError('没有找到这个页面, 请返回首页重新开始.', { status: 404 }),
-            { code: '404', title: '页面未找到', retry: false }
-        ) + '</div>');
+        showNotFoundPage();
     }
 
     /* ------------------------------------------------------------------ */
     /* Home                                                                */
     /* ------------------------------------------------------------------ */
 
-    function searchCard(kind, icon, label, placeholder, inputMode) {
-        const id = 'search-' + kind;
-        const extra = inputMode ? ' inputmode="' + esc(inputMode) + '"' : '';
-        return '<form class="search-card" data-kind="' + esc(kind) + '" novalidate>' +
-            '<div class="search-card-head"><span class="search-icon" aria-hidden="true">' + esc(icon) + '</span>' +
-            '<label for="' + id + '">' + esc(label) + '</label></div>' +
-            '<input class="form-control" id="' + id + '" name="query" type="text" placeholder="' + esc(placeholder) + '"' +
-            ' autocomplete="off" spellcheck="false"' + extra + '>' +
-            '<button class="btn btn-primary" type="submit">查看 →</button>' +
-            '</form>';
+    function searchCardHtml(kind, iconName, label, id, placeholder, maxlength) {
+        return '<div class="search-card">' +
+            '<form action="#/" method="get" data-kind="' + esc(kind) + '">' +
+                '<div class="search-card-head">' +
+                    '<span class="search-icon">' + icon(iconName) + '</span>' +
+                    '<label class="form-label" for="' + esc(id) + '">' + esc(label) + '</label>' +
+                '</div>' +
+                '<input type="text" name="' + esc(kind === 'video' ? 'videoid' : kind) + '" maxlength="' + maxlength + '" class="form-control" placeholder="' + esc(placeholder) + '" required id="' + esc(id) + '">' +
+                '<button type="submit" class="btn btn-primary"><span>查看</span>' + icon('arrow-right') + '</button>' +
+            '</form>' +
+        '</div>';
     }
 
-    function renderHome() {
+    function overviewSectionHtml(tiles, errorMessage) {
+        if (!tiles.length && !errorMessage) return '';
+        let cards = '';
+        if (tiles.length) {
+            cards = '<div class="overview-grid">' + tiles.map(function (stat) {
+                let iconName = 'users';
+                if (stat.label.indexOf('省') >= 0) iconName = 'clock';
+                else if (stat.label.indexOf('跳过') >= 0 || stat.label.indexOf('提交') >= 0) iconName = 'skip';
+                return '<div class="overview-card"' + (stat.hint ? ' title="' + esc(stat.hint) + '"' : '') + '>' +
+                    '<div class="overview-head"><span class="overview-icon">' + icon(iconName) + '</span><span>' + esc(stat.label) + '</span></div>' +
+                    '<div class="overview-value">' + esc(stat.value) + '</div>' +
+                    (stat.hint ? '<div class="overview-hint">' + esc(stat.hint) + '</div>' : '') +
+                '</div>';
+            }).join('') + '</div>';
+        }
+        return '<section class="page-section glass glow-border" id="overviewSection">' +
+            '<div class="section-head"><h2 class="section-title">平台概览</h2><span class="section-sub">来自当前生效 API 的社区统计</span></div>' +
+            (errorMessage ? '<div class="alert alert-warning" role="alert">' + esc(errorMessage) + '</div>' : '') +
+            cards +
+        '</section>';
+    }
+
+    async function fetchOverviewStats() {
+        const errors = [];
+        let total = null;
+        let days = null;
+        const results = await Promise.allSettled([
+            apiGet('getTotalStats', { countContributingUsers: true }),
+            apiGet('getDaysSavedFormatted', {}),
+        ]);
+        if (results[0].status === 'fulfilled') total = results[0].value;
+        else errors.push('total');
+        if (results[1].status === 'fulfilled') days = results[1].value;
+        else errors.push('days');
+
+        const tiles = [];
+        let daysText = '';
+        if (days && typeof days === 'object' && days.daysSaved !== undefined && days.daysSaved !== null && String(days.daysSaved).trim() !== '') {
+            const parsed = Number(days.daysSaved);
+            daysText = Number.isFinite(parsed) ? parsed.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : String(days.daysSaved).trim();
+        }
+        let minutesSaved = null;
+        if (total && typeof total === 'object') {
+            if (total.viewCount !== undefined && total.viewCount !== null) {
+                tiles.push({ label: '累计跳过', value: fmtNumber(total.viewCount) + ' 次', hint: '所有片段累计被跳过的次数' });
+            }
+            if (total.totalSubmissions !== undefined && total.totalSubmissions !== null) {
+                tiles.push({ label: '累计提交', value: fmtNumber(total.totalSubmissions) + ' 个片段', hint: '公开片段提交总量' });
+            }
+            minutesSaved = total.minutesSaved;
+            if (total.activeUsers !== undefined && total.activeUsers !== null && asInt(total.activeUsers, 0) > 0) {
+                tiles.push({ label: '活跃用户', value: fmtNumber(total.activeUsers) + ' 人', hint: '扩展商店统计的公开安装量' });
+            }
+            if (total.userCount !== undefined && total.userCount !== null && asInt(total.userCount, 0) > 0) {
+                tiles.push({ label: '贡献用户', value: fmtNumber(total.userCount) + ' 人', hint: '参与提交的用户数' });
+            }
+            if (!tiles.length) errors.push('total');
+        }
+        if (!daysText && minutesSaved !== null && minutesSaved !== undefined) {
+            daysText = (asFloat(minutesSaved) / 60 / 24).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+        }
+        if (daysText) {
+            tiles.push({ label: '累计节省', value: daysText + ' 天', hint: '按观看次数估算的节省时间' });
+        }
+        if (!tiles.length && !daysText) {
+            try {
+                const community = await apiGet('communityStats', {});
+                if (community && typeof community === 'object' && community.totals && typeof community.totals === 'object') {
+                    const totals = community.totals;
+                    const today = asText(community.today);
+                    const suffix = today ? ' (' + today + ')' : '';
+                    const communityTiles = [];
+                    if (totals.savedMs !== undefined && totals.savedMs !== null) {
+                        const days2 = asFloat(totals.savedMs) / 86400000;
+                        communityTiles.push({ label: '今日共省', value: days2.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' 天', hint: '社区今日统计的节省时间' + suffix });
+                    }
+                    if (totals.skips !== undefined && totals.skips !== null) {
+                        communityTiles.push({ label: '今日跳过', value: fmtNumber(totals.skips) + ' 次', hint: '社区今日统计的跳过次数' + suffix });
+                    }
+                    if (totals.contributors !== undefined && totals.contributors !== null) {
+                        communityTiles.push({ label: '今日贡献者', value: fmtNumber(totals.contributors) + ' 人', hint: '社区今日参与贡献的用户数' + suffix });
+                    }
+                    if (communityTiles.length) {
+                        tiles.push.apply(tiles, communityTiles);
+                        errors.length = 0;
+                    }
+                }
+            } catch (error) {
+                /* keep the upstream statistics warning */
+            }
+        }
+        return { tiles: tiles, errorMessage: errors.length ? STATS_ERROR_MESSAGE : '' };
+    }
+
+    async function renderHome(token) {
         setApp(
-            '<div class="page">' +
-                '<section class="card" aria-labelledby="home-search-title">' +
-                    '<div class="section-head"><h1 class="section-title" id="home-search-title">快速检索</h1><span class="section-sub">按视频, 用户或片段 UUID 查找</span></div>' +
-                    '<div class="search-grid">' +
-                        searchCard('video', '▶', '视频 ID', '视频 ID / 小电视链接', '') +
-                        searchCard('username', '☺', '用户名', '用户名', '') +
-                        searchCard('userid', '#', '用户 ID', '用户公开 ID', '') +
-                        searchCard('uuid', '⌘', '片段 UUID', '片段 UUID', '') +
-                    '</div>' +
-                    '<div class="search-msg" id="searchMsg" role="status" aria-live="polite"></div>' +
-                    '<p class="note">本站通过 SponsorBlock 兼容 API 按需获取数据, 支持按视频 ID, 用户名, 用户 ID 或片段 UUID 检索. 受 API 能力限制, 本站不提供全站片段列表.</p>' +
-                '</section>' +
-                '<section class="card" aria-labelledby="home-guide-title">' +
-                    '<div class="section-head"><h2 class="section-title" id="home-guide-title">使用指南</h2><span class="section-sub">三步找到想要的片段</span></div>' +
-                    '<div class="guide-grid">' +
-                        '<div class="guide-step"><div class="guide-step-top"><span class="guide-num">01</span><h3>输入检索条件</h3></div><p>粘贴视频 ID 或小电视视频链接, 也可以输入用户名, 公开用户 ID 或片段 UUID.</p></div>' +
-                        '<div class="guide-step"><div class="guide-step-top"><span class="guide-num">02</span><h3>浏览并筛选片段</h3></div><p>在视频页按类型, 操作, 票数与观看范围筛选; 类型与操作使用复选框, 单击即可多选.</p></div>' +
-                        '<div class="guide-step"><div class="guide-step-top"><span class="guide-num">03</span><h3>查看用户与详情</h3></div><p>进入用户页查看统计和最近提交, 或打开片段详情与 UUID 页面精确定位.</p></div>' +
-                    '</div>' +
-                '</section>' +
-                '<section class="card" aria-labelledby="home-about-title">' +
-                    '<div class="section-head"><h2 class="section-title" id="home-about-title">关于这个静态简易版</h2><span class="section-sub">GitHub Pages</span></div>' +
-                    '<p class="note" style="margin-top:0">这是 BFD Browser 的独立静态简易版, 不属于原项目的 fork 网络, 没有 Django 后端. 页面由浏览器直接请求你填写的 SponsorBlock 兼容 API; API 地址只保存在当前浏览器, 本站不代理请求, 也不内置默认 API 或预设服务器. 请使用支持 CORS 的 API; 在 HTTPS 页面下 API 也必须使用 HTTPS. 受此限制, 静态版不包含站点默认 API, 服务端缓存, 片段锁定信息和首页站点统计等需要后端的特性.</p>' +
-                '</section>' +
-            '</div>'
+            '<section class="page-section glass glow-border" aria-labelledby="home-search-title">' +
+                '<div class="section-head"><h2 class="section-title" id="home-search-title">快速检索</h2><span class="section-sub">按视频, 用户或片段 UUID 查找</span></div>' +
+                '<div id="searchMsg" role="alert"></div>' +
+                '<div class="search-toolbar">' +
+                    searchCardHtml('video', 'play', '视频 ID', 'videoid', '视频 ID / 小电视链接', 512) +
+                    searchCardHtml('username', 'user', '用户名', 'username', '用户名', 64) +
+                    searchCardHtml('userid', 'hash', '用户 ID', 'userid', '用户公开 ID', 128) +
+                    searchCardHtml('uuid', 'tag', '片段 UUID', 'uuid', '片段 UUID', 128) +
+                '</div>' +
+                '<p class="search-note">本网站通过 SponsorBlock 兼容 API 按需获取数据, 支持按视频 ID, 用户名, 用户 ID 或片段 UUID 检索. 受 API 能力限制, 本站不提供全站最近片段列表.</p>' +
+            '</section>' +
+            '<div id="overviewSlot"></div>' +
+            '<section class="page-section glass glow-border home-guide">' +
+                '<div class="section-head"><h2 class="section-title">使用指南</h2><span class="section-sub">三步找到想要的片段</span></div>' +
+                '<div class="guide-grid">' +
+                    '<div class="guide-step"><div class="guide-step-top"><span class="guide-num">01</span><h3>输入检索条件</h3></div><p>粘贴视频 ID 或小电视链接, 也可以输入用户名, 公开用户 ID 或片段 UUID.</p></div>' +
+                    '<div class="guide-step"><div class="guide-step-top"><span class="guide-num">02</span><h3>浏览并筛选片段</h3></div><p>在视频页按类型, 操作, 票数与观看范围筛选, 查看每个片段的起止时间和状态.</p></div>' +
+                    '<div class="guide-step"><div class="guide-step-top"><span class="guide-num">03</span><h3>查看用户与详情</h3></div><p>进入用户页查看统计和最近提交, 或打开片段详情与 UUID 页面精确定位.</p></div>' +
+                '</div>' +
+            '</section>'
         );
         bindHomeEvents();
+        try {
+            const overview = await fetchOverviewStats();
+            if (token !== currentToken) return;
+            const slot = document.getElementById('overviewSlot');
+            if (slot) slot.outerHTML = overviewSectionHtml(overview.tiles, overview.errorMessage);
+        } catch (error) {
+            if (token !== currentToken) return;
+            const slot = document.getElementById('overviewSlot');
+            if (slot) slot.outerHTML = overviewSectionHtml([], STATS_ERROR_MESSAGE);
+        }
     }
 
     function bindHomeEvents() {
@@ -538,98 +665,45 @@
         if (!messageEl) return;
 
         function showError(text) {
-            messageEl.innerHTML = '<div class="alert alert-danger" role="alert">' + esc(text) + '</div>';
+            messageEl.innerHTML = '<div class="alert alert-warning" role="alert">' + esc(text) + '</div>';
         }
 
-        function showSettingsHint() {
-            const link = document.createElement('a');
-            link.href = '#/settings';
-            link.textContent = ' 前往 API 设置';
-            const alert = messageEl.querySelector('.alert');
-            if (alert) alert.appendChild(link);
-        }
-
-        appEl.querySelectorAll('form.search-card').forEach(function (form) {
-            form.addEventListener('submit', async function (event) {
+        appEl.querySelectorAll('.search-card form[data-kind]').forEach(function (form) {
+            form.addEventListener('submit', function (event) {
                 event.preventDefault();
+                messageEl.innerHTML = '';
                 const kind = form.getAttribute('data-kind');
                 const input = form.querySelector('input');
-                const button = form.querySelector('button');
                 const value = input ? input.value.trim() : '';
-                messageEl.innerHTML = '';
-                if (button) button.disabled = true;
-                try {
-                    if (kind === 'video') {
-                        let videoId;
-                        try {
-                            videoId = extractVideoId(value);
-                        } catch (error) {
-                            showError(error.message);
-                            return;
-                        }
-                        navigate(buildHash('video/' + encodeURIComponent(videoId)));
-                    } else if (kind === 'userid') {
-                        if (!value) {
-                            showError('请输入用户 ID.');
-                            return;
-                        }
-                        navigate(buildHash('user/' + encodeURIComponent(value)));
-                    } else if (kind === 'uuid') {
-                        if (!value) {
-                            showError('请输入片段 UUID.');
-                            return;
-                        }
-                        navigate(buildHash('uuid/' + encodeURIComponent(value)));
-                    } else if (kind === 'username') {
-                        if (!value) {
-                            showError('请输入用户名.');
-                            return;
-                        }
-                        let matches;
-                        try {
-                            matches = await apiGet('userID', { username: value, exact: true });
-                        } catch (error) {
-                            if (error instanceof ApiError && error.status === 404) {
-                                matches = [];
-                            } else {
-                                throw error;
-                            }
-                        }
-                        if (!Array.isArray(matches) || !matches.length) {
-                            showError('未找到该用户名对应的用户.');
-                            return;
-                        }
-                        const seen = new Set();
-                        const users = [];
-                        matches.forEach(function (item) {
-                            if (!item || typeof item !== 'object') return;
-                            const id = asText(item.userID);
-                            if (!id || seen.has(id)) return;
-                            seen.add(id);
-                            const name = asText(item.userName);
-                            users.push({ id: id, name: name && name !== id ? name : '' });
-                        });
-                        if (!users.length) {
-                            showError('未找到该用户名对应的用户.');
-                            return;
-                        }
-                        if (users.length === 1) {
-                            navigate(buildHash('user/' + encodeURIComponent(users[0].id)));
-                            return;
-                        }
-                        messageEl.innerHTML = '<div class="alert alert-info">找到 ' + users.length + ' 个同名用户, 请选择:</div>' +
-                            '<div class="match-list">' + users.map(function (user) {
-                                const label = user.name || shortId(user.id);
-                                return '<a class="match-item" href="' + esc(buildHash('user/' + encodeURIComponent(user.id))) + '" title="' + esc(user.id) + '">' +
-                                    '<span>' + esc(label) + '</span><span class="muted mono">' + esc(shortId(user.id)) + '</span></a>';
-                            }).join('') + '</div>';
-                    }
-                } catch (error) {
-                    showError(friendlyError(error));
-                    if (error instanceof ApiError && (error.code === 'NETWORK' || error.code === 'NO_API')) showSettingsHint();
-                } finally {
-                    if (button) button.disabled = false;
+                if (!value) {
+                    showError(kind === 'video' ? '请输入视频 ID 或小电视视频链接.' : '请填写检索内容.');
+                    if (input) input.focus();
+                    return;
                 }
+                if (kind === 'video') {
+                    let videoId;
+                    try {
+                        videoId = extractVideoId(value);
+                    } catch (error) {
+                        showError(error.message);
+                        return;
+                    }
+                    navigate(buildHash('video/' + encodeURIComponent(videoId)));
+                } else if (kind === 'username') {
+                    navigate(buildHash('username/' + encodeURIComponent(value)));
+                } else if (kind === 'userid') {
+                    navigate(buildHash('user/' + encodeURIComponent(value)));
+                } else if (kind === 'uuid') {
+                    navigate(buildHash('uuid/' + encodeURIComponent(value)));
+                }
+            });
+        });
+
+        appEl.querySelectorAll('.search-card .btn-primary').forEach(function (button) {
+            button.addEventListener('mousemove', function (event) {
+                const rect = button.getBoundingClientRect();
+                button.style.setProperty('--glow-x', (event.clientX - rect.left) + 'px');
+                button.style.setProperty('--glow-y', (event.clientY - rect.top) + 'px');
             });
         });
     }
@@ -638,58 +712,76 @@
     /* Settings                                                            */
     /* ------------------------------------------------------------------ */
 
+    function settingsNoteHtml(iconName, title, body) {
+        return '<li class="settings-note">' +
+            '<span class="settings-note-icon" aria-hidden="true">' + icon(iconName) + '</span>' +
+            '<div class="settings-note-body">' +
+                '<div class="settings-note-title">' + esc(title) + '</div>' +
+                '<p>' + body + '</p>' +
+            '</div>' +
+        '</li>';
+    }
+
     function renderSettings(route) {
         const api = getStoredApi();
         const saved = route.query.get('saved') || '';
-        let message = '';
-        if (saved === 'reset') message = '已清除当前 API 地址, 请重新填写.';
-        if (saved === '1') message = 'API 地址已保存.';
+        let savedMessage = '';
+        if (saved === 'reset') savedMessage = '已清除当前 API 地址, 请重新填写.';
+        else if (saved === '1') savedMessage = 'API 地址已保存.';
+
         const setupAlert = !api
-            ? '<div class="alert alert-warning" role="status"><strong>首次使用需要先填写 API 接口.</strong> 本站没有内置默认 API, 也不提供预设服务器; 请在下方手动输入一个 SponsorBlock 兼容的 API 服务器地址 (可以是服务器源站或完整 API 地址), 然后点击"保存". 保存前不会发起任何 API 请求.</div>'
+            ? '<div class="alert alert-warning settings-setup-alert" role="status"><strong>首次使用需要先填写 API 接口.</strong> 本站没有内置默认 API, 也不提供预设服务器; 请在下方手动输入一个 SponsorBlock 兼容的 API 服务器地址 (可以是服务器源站或完整 API 地址), 然后点击"保存". 保存前不会发起任何 API 请求.</div>'
             : '';
-        const messageAlert = message ? '<div class="alert alert-success" role="status">' + esc(message) + '</div>' : '';
-        const statusBadge = api
-            ? '<span class="badge badge-brand">自定义</span>'
-            : '<span class="badge">未配置</span>';
+
+        const customStatus = api
+            ? '<span class="badge settings-pill settings-pill--custom"><span class="settings-pill-dot" aria-hidden="true"></span>自定义</span><div class="stat-hint">正在使用保存在当前浏览器的地址.</div>'
+            : '<span class="badge settings-pill settings-pill--default"><span class="settings-pill-dot" aria-hidden="true"></span>未配置</span><div class="stat-hint">填写并保存 API 地址后生效.</div>';
+
         const notes = [
-            ['仅保存在此浏览器', '保存的 API 地址会写入当前浏览器的 localStorage, 不会保存到服务器, 也不会影响其他浏览器或用户. 清除站点数据或点击"清除地址"后需要重新填写 API 地址.'],
-            ['只使用你信任的服务器', '静态版由你的浏览器直接请求 API, 而不是由本站服务器代为发出. 对方可能收到你浏览器发出的请求内容; 请只填写你信任的服务器.'],
-            ['需要自己提供 API 地址', '本站不内置默认 API, 也不提供预设服务器, 与扩展的服务器设置方式一致: 请自行填写一个你信任的 SponsorBlock 兼容 API 服务器地址. 该 API 必须支持 CORS; 在 HTTPS 页面下必须使用 HTTPS 地址. 可以从扩展的服务器设置中复制地址, 或使用自建的兼容服务器.'],
-        ];
+            settingsNoteHtml('info', '仅保存在此浏览器',
+                '保存的 API 地址会写入当前浏览器的 localStorage, 不会保存到服务器, 也不会影响其他浏览器或用户. 清除浏览器站点数据或点击"清除地址"后需要重新填写 API 地址.'),
+            settingsNoteHtml('shield', '只使用你信任的服务器',
+                'API 请求由你的浏览器直接发起, 而不是由本站服务器代为发出. 请只填写你信任的服务器; 对方可能收到你浏览器发出的请求内容.'),
+            settingsNoteHtml('link', '需要自己提供 API 地址',
+                '本站不内置默认 API, 也不提供预设服务器, 与扩展的服务器设置方式一致: 请自行填写一个你信任的 SponsorBlock 兼容 API 服务器地址. 该 API 必须允许跨域访问 (CORS); 在 HTTPS 页面下必须使用 HTTPS 地址. 可以从扩展的服务器设置中复制地址, 或使用自建的兼容服务器.'),
+        ].join('');
+
         setApp(
-            '<div class="page">' +
-                setupAlert + messageAlert +
-                '<section class="card" aria-labelledby="settings-current-title">' +
-                    '<div class="section-head"><h2 class="section-title" id="settings-current-title">当前 API 地址</h2></div>' +
-                    '<div class="current-panel"><div class="current-label">当前生效地址</div>' +
+            '<div class="settings-page">' +
+                setupAlert +
+                '<section class="page-section glass glow-border settings-status-card" aria-labelledby="settings-status-title">' +
+                    '<div class="section-head"><h2 class="section-title" id="settings-status-title">当前 API 地址</h2></div>' +
+                    '<div class="settings-current-panel">' +
+                        '<div class="settings-current-label">当前生效地址</div>' +
                         (api
-                            ? '<div class="current-url" title="' + esc(api) + '">' + esc(api) + '</div>'
-                            : '<div class="current-url current-url--empty">尚未配置 API 接口</div>') +
+                            ? '<div class="settings-current-url" title="' + esc(api) + '">' + esc(api) + '</div>'
+                            : '<div class="settings-current-url settings-current-url--empty">尚未配置 API 接口</div>') +
                     '</div>' +
-                    '<div class="stat-grid" style="margin-top:12px">' +
-                        '<div class="stat-tile"><div class="stat-label">默认地址</div><div class="stat-value"><span class="muted">未设置</span></div><div class="stat-hint">静态版没有内置默认 API, 首次使用需自行填写.</div></div>' +
-                        '<div class="stat-tile"><div class="stat-label">存储位置</div><div class="stat-value">当前浏览器</div><div class="stat-hint">localStorage, 不会上传到服务器.</div></div>' +
-                        '<div class="stat-tile"><div class="stat-label">自定义状态</div><div class="stat-value">' + statusBadge + '</div><div class="stat-hint">' + (api ? '正在使用保存在当前浏览器的地址.' : '填写并保存 API 地址后生效.') + '</div></div>' +
+                    '<div class="user-stats user-stats--zh settings-facts">' +
+                        '<div class="user-stat-tile"><div class="user-stat-label">默认地址</div><div class="user-stat-value"><span class="settings-url settings-url--empty">未设置</span></div><div class="stat-hint">站点没有内置默认 API, 首次使用需自行填写.</div></div>' +
+                        '<div class="user-stat-tile"><div class="user-stat-label">自定义状态</div><div class="user-stat-value">' + customStatus + '</div></div>' +
+                        '<div class="user-stat-tile"><div class="user-stat-label">自定义地址</div><div class="user-stat-value"><span class="badge settings-pill settings-pill--enabled"><span class="settings-pill-dot" aria-hidden="true"></span>已启用</span><div class="stat-hint">可以在下方填写并保存自定义地址.</div></div></div>' +
                     '</div>' +
                 '</section>' +
-                '<section class="card" aria-labelledby="settings-form-title">' +
+                '<section class="page-section glass glow-border settings-form-card" aria-labelledby="settings-form-title">' +
                     '<div class="section-head"><h2 class="section-title" id="settings-form-title">' + (api ? '修改 API 地址' : '填写 API 地址') + '</h2></div>' +
-                    '<div id="settingsMsg" role="alert"></div>' +
-                    '<form class="settings-form" id="settingsForm" novalidate>' +
-                        '<label class="form-label" for="apiBase">服务器地址或完整 API 地址</label>' +
-                        '<input type="text" id="apiBase" name="api_base" class="form-control settings-input" value="' + esc(api) + '" placeholder="https://example.com/api" autocomplete="url" inputmode="url" spellcheck="false" maxlength="2048" aria-describedby="apiHelp">' +
-                        '<div class="form-text settings-help" id="apiHelp"><span class="settings-help-icon" aria-hidden="true">ⓘ</span><span>输入服务器源站 (例如 https://example.com) 时会自动补上 /api; 带路径的地址会作为完整 API 地址使用 (例如 https://example.com/api). 仅支持 http:// 或 https://, 不能包含账号密码, 查询参数或片段. 地址最多 2048 个字符.</span></div>' +
+                    '<div id="settingsMsg" role="alert">' + (savedMessage ? '<div class="alert alert-success" role="status">' + esc(savedMessage) + '</div>' : '') + '</div>' +
+                    '<form method="get" action="#/settings" class="settings-form" id="settingsForm" novalidate>' +
+                        '<label class="form-label" for="api_base">服务器地址或完整 API 地址</label>' +
+                        '<input type="text" name="api_base" id="api_base" class="form-control settings-input" value="' + esc(api) + '" placeholder="https://example.com/api" autocomplete="url" inputmode="url" spellcheck="false" maxlength="2048" aria-describedby="api_base_help">' +
+                        '<div class="form-text settings-help" id="api_base_help">' +
+                            icon('info') +
+                            '<span class="settings-help-text">输入服务器源站 (例如 https://example.com) 时会自动补上 /api; 带路径的地址会作为完整 API 地址使用 (例如 https://example.com/api). 仅支持 http:// 或 https://, 不能包含账号密码, 查询参数或片段; 只支持 ASCII 字母, 数字以及 . _ ~ : / % [ ] - 等安全字符 (路径中的其他字符请使用百分号编码); 地址最多 2048 个字符.</span>' +
+                        '</div>' +
                         '<div class="settings-actions">' +
                             '<button type="submit" class="btn btn-primary">保存</button>' +
                             '<button type="button" class="btn btn-secondary" id="clearApiBtn"' + (api ? '' : ' disabled') + '>清除地址</button>' +
                         '</div>' +
                     '</form>' +
                 '</section>' +
-                '<section class="card" aria-labelledby="settings-notes-title">' +
+                '<section class="page-section glass glow-border settings-notes-card" aria-labelledby="settings-notes-title">' +
                     '<div class="section-head"><h2 class="section-title" id="settings-notes-title">说明与安全提示</h2></div>' +
-                    '<div class="notes-grid">' + notes.map(function (item) {
-                        return '<div class="note-card"><span class="note-icon" aria-hidden="true">i</span><div><div class="note-title">' + esc(item[0]) + '</div><p>' + esc(item[1]) + '</p></div></div>';
-                    }).join('') + '</div>' +
+                    '<ul class="settings-notes">' + notes + '</ul>' +
                 '</section>' +
             '</div>'
         );
@@ -698,7 +790,7 @@
 
     function bindSettingsEvents(route) {
         const form = document.getElementById('settingsForm');
-        const input = document.getElementById('apiBase');
+        const input = document.getElementById('api_base');
         const messageEl = document.getElementById('settingsMsg');
         const clearBtn = document.getElementById('clearApiBtn');
         if (!form || !input || !messageEl) return;
@@ -716,6 +808,7 @@
                 messageEl.innerHTML = '<div class="alert alert-danger" role="alert">无法保存到浏览器存储, 请检查浏览器隐私设置后重试.</div>';
                 return;
             }
+            updateFooter();
             const next = safeNext(route.query.get('next'));
             if (next) navigate(next);
             else navigate(buildHash('settings', { saved: '1' }));
@@ -724,13 +817,14 @@
         if (clearBtn) {
             clearBtn.addEventListener('click', function () {
                 clearStoredApi();
+                updateFooter();
                 navigate(buildHash('settings', { saved: 'reset' }));
             });
         }
     }
 
     /* ------------------------------------------------------------------ */
-    /* Video page                                                          */
+    /* Segment filters, table and pagination                               */
     /* ------------------------------------------------------------------ */
 
     function defaultVideoFilters() {
@@ -747,6 +841,70 @@
         };
     }
 
+    function parseFiltersFromRoute(query) {
+        const filters = defaultVideoFilters();
+        const seenCats = new Set();
+        query.getAll('category').forEach(function (value) {
+            if (CATEGORY_KEYS.indexOf(value) >= 0 && !seenCats.has(value)) {
+                seenCats.add(value);
+                filters.categories.push(value);
+            }
+        });
+        const seenActions = new Set();
+        query.getAll('actionType').forEach(function (value) {
+            if (ACTION_KEYS.indexOf(value) >= 0 && !seenActions.has(value)) {
+                seenActions.add(value);
+                filters.actionTypes.push(value);
+            }
+        });
+        ['minVotes', 'maxVotes', 'minViews', 'maxViews'].forEach(function (key) {
+            const raw = asText(query.get(key) || '').trim();
+            if (raw) filters[key] = raw;
+        });
+        ['locked', 'hidden', 'ignored'].forEach(function (key) {
+            const raw = asText(query.get(key) || '').trim();
+            if (raw === 'true' || raw === 'false') filters[key] = raw;
+        });
+        return filters;
+    }
+
+    function parsePageFromRoute(query) {
+        const raw = asText(query.get('page') || '').trim();
+        if (!raw || !/^\d+$/.test(raw)) return 1;
+        const page = parseInt(raw, 10);
+        return page >= 1 ? page : 1;
+    }
+
+    function filtersActive(filters) {
+        return Boolean(
+            filters.categories.length ||
+            filters.actionTypes.length ||
+            filters.minVotes.trim() ||
+            filters.maxVotes.trim() ||
+            filters.minViews.trim() ||
+            filters.maxViews.trim() ||
+            filters.locked === 'true' || filters.locked === 'false' ||
+            filters.hidden === 'true' || filters.hidden === 'false' ||
+            filters.ignored === 'true' || filters.ignored === 'false'
+        );
+    }
+
+    function buildFilterHash(basePath, filters, page) {
+        const params = new URLSearchParams();
+        ['minVotes', 'maxVotes', 'minViews', 'maxViews'].forEach(function (key) {
+            const raw = asText(filters[key]).trim();
+            if (raw) params.append(key, raw);
+        });
+        filters.categories.forEach(function (value) { params.append('category', value); });
+        filters.actionTypes.forEach(function (value) { params.append('actionType', value); });
+        ['locked', 'hidden', 'ignored'].forEach(function (key) {
+            if (filters[key] === 'true' || filters[key] === 'false') params.append(key, filters[key]);
+        });
+        if (page > 1) params.append('page', String(page));
+        const query = params.toString();
+        return '#/' + String(basePath).replace(/^\/+/, '') + (query ? '?' + query : '');
+    }
+
     function filterOptionsHtml(name, options, selected) {
         return options.map(function (item) {
             const checked = selected.indexOf(item[0]) >= 0 ? ' checked' : '';
@@ -755,18 +913,152 @@
     }
 
     function statusOptionsHtml(name, selected) {
-        return STATUS_OPTIONS.map(function (item) {
-            const sel = selected === item[0] ? ' selected' : '';
-            return '<option value="' + esc(item[0]) + '"' + sel + '>' + esc(item[1]) + '</option>';
+        return [['', '全部'], ['true', '包含'], ['false', '排除']].map(function (item) {
+            return '<option value="' + esc(item[0]) + '"' + (selected === item[0] ? ' selected' : '') + '>' + esc(item[1]) + '</option>';
         }).join('');
     }
 
-    function numberInputHtml(id, name, label, placeholder, value) {
-        return '<div class="filter-field"><label class="form-label" for="' + id + '">' + esc(label) + '</label>' +
-            '<input type="number" step="1" name="' + esc(name) + '" id="' + id + '" class="form-control" placeholder="' + esc(placeholder) + '" value="' + esc(value) + '"></div>';
+    function filterCardHtml(filters) {
+        return '<div class="page-section glass glow-border">' +
+            '<div class="section-head"><h2 class="section-title">条件筛选</h2></div>' +
+            '<div id="filterError" role="alert"></div>' +
+            '<form action="" method="get" id="filterForm" class="filter-form" novalidate>' +
+                '<div class="filter-grid">' +
+                    '<div class="filter-field"><label class="form-label" for="filter-minVotes">票数下限</label><input type="number" step="1" name="minVotes" id="filter-minVotes" class="form-control" placeholder="默认 (-3)" title="留空时沿用远程 API 默认下限 -3" value="' + esc(filters.minVotes) + '"></div>' +
+                    '<div class="filter-field"><label class="form-label" for="filter-maxVotes">票数上限</label><input type="number" step="1" name="maxVotes" id="filter-maxVotes" class="form-control" placeholder="不限" value="' + esc(filters.maxVotes) + '"></div>' +
+                    '<div class="filter-field"><label class="form-label" for="filter-minViews">观看下限</label><input type="number" step="1" name="minViews" id="filter-minViews" class="form-control" placeholder="不限" value="' + esc(filters.minViews) + '"></div>' +
+                    '<div class="filter-field"><label class="form-label" for="filter-maxViews">观看上限</label><input type="number" step="1" name="maxViews" id="filter-maxViews" class="form-control" placeholder="不限" value="' + esc(filters.maxViews) + '"></div>' +
+                '</div>' +
+                '<div class="filter-grid filter-grid--options">' +
+                    '<div class="filter-field filter-field--category"><div class="form-label" id="filter-category-label">类型 (可多选)</div><div class="filter-option-grid" role="group" aria-labelledby="filter-category-label">' + filterOptionsHtml('category', CATEGORIES, filters.categories) + '</div></div>' +
+                    '<div class="filter-field filter-field--action"><div class="form-label" id="filter-actionType-label">操作类型 (可多选)</div><div class="filter-option-grid" role="group" aria-labelledby="filter-actionType-label">' + filterOptionsHtml('actionType', ACTIONS, filters.actionTypes) + '</div></div>' +
+                    '<div class="filter-field"><label class="form-label" for="filter-locked">锁定</label><select name="locked" id="filter-locked" class="form-select">' + statusOptionsHtml('locked', filters.locked) + '</select></div>' +
+                    '<div class="filter-field"><label class="form-label" for="filter-hidden">隐藏</label><select name="hidden" id="filter-hidden" class="form-select">' + statusOptionsHtml('hidden', filters.hidden) + '</select></div>' +
+                    '<div class="filter-field"><label class="form-label" for="filter-ignored">被忽略</label><select name="ignored" id="filter-ignored" class="form-select">' + statusOptionsHtml('ignored', filters.ignored) + '</select></div>' +
+                '</div>' +
+                '<div class="filter-actions">' +
+                    '<button type="submit" class="btn btn-primary">筛选</button>' +
+                    '<button type="button" class="formreset btn btn-secondary">清除</button>' +
+                '</div>' +
+            '</form>' +
+        '</div>';
     }
 
-    function videoRowHtml(raw) {
+    function readFilterForm(form) {
+        const data = new FormData(form);
+        return {
+            categories: data.getAll('category').map(String),
+            actionTypes: data.getAll('actionType').map(String),
+            minVotes: asText(data.get('minVotes')).trim(),
+            maxVotes: asText(data.get('maxVotes')).trim(),
+            minViews: asText(data.get('minViews')).trim(),
+            maxViews: asText(data.get('maxViews')).trim(),
+            locked: asText(data.get('locked')),
+            hidden: asText(data.get('hidden')),
+            ignored: asText(data.get('ignored')),
+        };
+    }
+
+    async function fetchSegmentPage(videoId, filters, page) {
+        const errors = [];
+        const ints = {};
+        [['minVotes', '投票下限'], ['maxVotes', '投票上限'], ['minViews', '观看下限'], ['maxViews', '观看上限']].forEach(function (pair) {
+            const text = asText(filters[pair[0]]).trim();
+            if (!text) {
+                ints[pair[0]] = null;
+                return;
+            }
+            if (!/^-?\d+$/.test(text)) {
+                errors.push(pair[1] + '必须是整数');
+                ints[pair[0]] = null;
+                return;
+            }
+            ints[pair[0]] = parseInt(text, 10);
+        });
+        const params = {
+            videoID: videoId,
+            page: Math.max(0, page - 1),
+            actionTypes: filters.actionTypes.length ? filters.actionTypes : ACTION_KEYS,
+        };
+        if (filters.categories.length) params.categories = filters.categories;
+        ['minVotes', 'maxVotes', 'minViews', 'maxViews'].forEach(function (key) {
+            if (ints[key] !== null) params[key] = ints[key];
+        });
+        ['locked', 'hidden', 'ignored'].forEach(function (key) {
+            if (filters[key] === 'true') params[key] = true;
+            else if (filters[key] === 'false') params[key] = false;
+        });
+        let data;
+        try {
+            data = await apiGet('searchSegments', params);
+        } catch (error) {
+            if (error instanceof ApiError && error.pageStatus === 404) data = { segmentCount: 0, segments: [] };
+            else throw error;
+        }
+        if (!data || typeof data !== 'object') data = { segmentCount: 0, segments: [] };
+        const segments = Array.isArray(data.segments) ? data.segments : [];
+        const totalCount = Math.max(0, asInt(data.segmentCount, segments.length));
+        return {
+            segments: segments,
+            totalCount: totalCount,
+            filterError: errors.length ? '筛选参数无效: ' + errors.join('; ') + '.' : '',
+        };
+    }
+
+    async function fetchTotalCount(videoId) {
+        let data;
+        try {
+            data = await apiGet('searchSegments', { videoID: videoId, page: 0, actionTypes: ACTION_KEYS });
+        } catch (error) {
+            if (error instanceof ApiError && error.pageStatus === 404) return 0;
+            throw error;
+        }
+        if (!data || typeof data !== 'object') return 0;
+        const segments = Array.isArray(data.segments) ? data.segments : [];
+        return Math.max(0, asInt(data.segmentCount, segments.length));
+    }
+
+    async function fetchLockGroups(videoId) {
+        const actionTypes = ['skip', 'mute', 'full'];
+        const results = await Promise.all(actionTypes.map(async function (action) {
+            try {
+                const data = await apiGet('lockCategories', { videoID: videoId, actionTypes: [action] });
+                if (!data || typeof data !== 'object') return null;
+                const rawCategories = Array.isArray(data.categories) ? data.categories : [];
+                const reason = asText(data.reason);
+                const locks = rawCategories.filter(Boolean).map(function (category) {
+                    return { category: asText(category), reason: reason };
+                });
+                return locks.length ? locks : null;
+            } catch (error) {
+                return null;
+            }
+        }));
+        return { skip: results[0], mute: results[1], full: results[2] };
+    }
+
+    function lockValueHtml(locks) {
+        if (!locks || !locks.length) return '<span>—</span>';
+        return locks.map(function (lock, index) {
+            return '<span title="' + esc(lock.reason) + '">' + esc(categoryLabel(lock.category)) + '</span>' + (index < locks.length - 1 ? ' · ' : '');
+        }).join('');
+    }
+
+    function videoInfoHtml(totalSubmissions, currentFilterCount, lockGroups, showZeroAlert) {
+        return (showZeroAlert && totalSubmissions === 0
+                ? '<div class="alert alert-info mb-2" role="alert">当前视频还没有片段数据. 请确认视频 ID 是否正确, 或稍后再试.</div>'
+                : '') +
+            '<div class="section-head"><h2 class="section-title">视频信息</h2></div>' +
+            '<div class="user-stats video-stats">' +
+                '<div class="user-stat-tile"><div class="user-stat-label">提交数量</div><div class="user-stat-value">' + esc(totalSubmissions) + '</div></div>' +
+                '<div class="user-stat-tile"><div class="user-stat-label">当前筛选</div><div class="user-stat-value" id="video-current-count">' + esc(currentFilterCount) + '</div></div>' +
+                '<div class="user-stat-tile"><div class="user-stat-label">被锁定的跳过片段</div><div class="user-stat-value">' + lockValueHtml(lockGroups && lockGroups.skip) + '</div></div>' +
+                '<div class="user-stat-tile"><div class="user-stat-label">被锁定的静音片段</div><div class="user-stat-value">' + lockValueHtml(lockGroups && lockGroups.mute) + '</div></div>' +
+                '<div class="user-stat-tile"><div class="user-stat-label">被锁定的全视频标签</div><div class="user-stat-value">' + lockValueHtml(lockGroups && lockGroups.full) + '</div></div>' +
+            '</div>';
+    }
+
+    function segmentRowHtml(raw, summary) {
         const uuid = asText(raw.UUID);
         const userId = asText(raw.userID);
         const start = asFloat(raw.startTime);
@@ -777,230 +1069,141 @@
         const hidden = asInt(raw.hidden, 0);
         const shadow = asInt(raw.shadowHidden, 0);
         const locked = asInt(raw.locked, 0);
-        const hiddenText = hidden || shadow ? '❌' : '—';
+        const customName = summary && summary.customName ? summary.customName : '';
+        const vip = Boolean(summary && summary.vip);
         let hiddenTitle = '';
         if (hidden === 2) hiddenTitle = '该片段被自动审核机制隐藏';
         else if (hidden) hiddenTitle = '该片段因视频时长变化被隐藏';
-        else if (shadow) hiddenTitle = '该片段已被伪隐藏';
-        const votes = asInt(raw.votes, 0) + (locked ? ' <span title="该片段被 VIP 锁定">🔒</span>' : '');
+        const votes = esc(asInt(raw.votes, 0)) +
+            (locked ? ' <span title="该片段被 VIP 锁定">🔒</span>' : '') +
+            (vip ? ' <span title="该用户为 VIP">👑</span>' : '');
         const uuidCell = uuid
-            ? '<a class="uuid-link" href="' + esc(buildHash('uuid/' + encodeURIComponent(uuid))) + '" title="' + esc(uuid) + '">' + esc(shortId(uuid)) + '</a> ' +
-              '<button type="button" class="copy-btn" data-copy="' + esc(uuid) + '" title="复制完整 UUID">复制</button>'
-            : '<span class="cell-muted">—</span>';
-        const userCell = userId
-            ? '<a class="truncate-id" href="' + esc(buildHash('user/' + encodeURIComponent(userId))) + '" title="' + esc(userId) + '">' + esc(shortId(userId)) + '</a>'
-            : '<span class="cell-muted">—</span>';
-        const categoryTitle = description ? ' title="' + esc(description) + '"' : '';
+            ? '<div class="cell-grid">' +
+                '<textarea class="form-control uuid" name="UUID" readonly aria-label="片段 UUID">' + esc(uuid) + '</textarea>' +
+                '<div class="cell-actions">' +
+                    '<button type="button" class="clip" data-value="' + esc(uuid) + '" title="复制" aria-label="复制片段 UUID">' + icon('copy') + '</button>' +
+                    '<a href="' + esc(buildHash('uuid/' + encodeURIComponent(uuid))) + '" class="cell-link" title="查看片段详情" aria-label="查看片段详情">' + icon('external') + '</a>' +
+                '</div>' +
+              '</div>'
+            : '<span class="text-muted">—</span>';
+        const usernameCell = customName
+            ? '<div class="cell-grid">' +
+                '<textarea class="form-control" name="Username" readonly aria-label="用户名">' + esc(customName) + '</textarea>' +
+                '<div class="cell-actions">' +
+                    '<button type="button" class="clip" data-value="' + esc(customName) + '" title="复制" aria-label="复制用户名">' + icon('copy') + '</button>' +
+                    '<a href="' + esc(buildHash('username/' + encodeURIComponent(customName))) + '" class="cell-link" title="查看同名用户" aria-label="查看同名用户">' + icon('external') + '</a>' +
+                '</div>' +
+              '</div>'
+            : '<span class="text-muted">—</span>';
         return '<tr>' +
-            '<td class="nowrap">' + esc(fmtSubmitted(raw.timeSubmitted)) + '</td>' +
-            '<td class="nowrap mono">' + esc(fmtTimecode(start)) + '–' + esc(fmtTimecode(end)) + '<div class="muted" style="font-size:.72rem">' + esc(fmtDuration(end - start)) + '</div></td>' +
-            '<td class="nowrap">' + votes + '</td>' +
-            '<td class="nowrap">' + esc(fmtNumber(raw.views)) + '</td>' +
-            '<td class="wrap"><span' + categoryTitle + '>' + esc(categoryLabel(category)) + '</span></td>' +
-            '<td class="nowrap"><span title="' + esc(action) + '">' + esc(actionIcon(action)) + ' ' + esc(actionLabel(action)) + '</span></td>' +
-            '<td class="nowrap"><span title="' + esc(hiddenTitle) + '">' + esc(hiddenText) + '</span></td>' +
-            '<td class="nowrap">' + uuidCell + '</td>' +
-            '<td class="nowrap">' + userCell + '</td>' +
-            '</tr>';
+            '<td class="text-nowrap">' + esc(fmtSubmitted(raw.timeSubmitted)) + '</td>' +
+            '<td class="text-nowrap">' + esc(fmtTimecode(start)) + '</td>' +
+            '<td class="text-nowrap">' + esc(fmtTimecode(end)) + '</td>' +
+            '<td class="text-nowrap">' + esc(fmtTimecode(end - start)) + '</td>' +
+            '<td class="text-nowrap">' + votes + '</td>' +
+            '<td class="text-nowrap">' + esc(asInt(raw.views, 0)) + '</td>' +
+            '<td><span' + (description ? ' title="' + esc(description) + '"' : '') + '>' + esc(categoryLabel(category)) + '</span></td>' +
+            '<td class="text-nowrap"><span' + (action ? ' title="' + esc(action) + '"' : '') + '>' + esc(actionIcon(action)) + '</span></td>' +
+            '<td class="text-nowrap"><span' + (hidden ? ' title="' + esc(hiddenTitle) + '"' : '') + '>' + (hidden ? '❌' : '—') + '</span></td>' +
+            '<td class="text-nowrap"><span' + (shadow ? ' title="该片段已被伪隐藏"' : '') + '>' + (shadow ? '❌' : '—') + '</span></td>' +
+            '<td>' + uuidCell + '</td>' +
+            '<td>' + usernameCell + '</td>' +
+        '</tr>';
     }
 
-    function segmentTableHtml(data, page, totalPages, totalCount) {
+    function segmentAreaHtml(data, page, totalPages, totalCount, basePath, filters, summaries) {
         const segments = Array.isArray(data.segments) ? data.segments : [];
         const rows = segments.length
-            ? segments.map(videoRowHtml).join('')
-            : '<tr><td colspan="9" class="empty-row">没有符合条件的片段</td></tr>';
-        const pagination = totalPages > 1
-            ? '<div class="pager"><div class="pager-info">第 ' + page + ' / ' + totalPages + ' 页 · 共 ' + fmtNumber(totalCount) + ' 条结果</div>' +
-              '<div class="pager-buttons">' +
-              '<button type="button" class="page-btn" data-page="' + (page - 1) + '"' + (page <= 1 ? ' disabled' : '') + '>← 上一页</button>' +
-              '<span class="page-pos">' + page + ' / ' + totalPages + '</span>' +
-              '<button type="button" class="page-btn" data-page="' + (page + 1) + '"' + (page >= totalPages ? ' disabled' : '') + '>下一页 →</button>' +
-              '</div></div>'
-            : '<div class="pager"><div class="pager-info">第 ' + page + ' / ' + totalPages + ' 页 · 共 ' + fmtNumber(totalCount) + ' 条结果</div></div>';
-        return '<div class="table-wrap"><table class="data-table">' +
-            '<thead><tr><th>提交时间</th><th>片段时间</th><th>票数</th><th>观看</th><th>类型</th><th>操作</th><th>隐藏</th><th>UUID</th><th>提交者</th></tr></thead>' +
-            '<tbody>' + rows + '</tbody></table></div>' + pagination;
-    }
-
-    function parseFilterInteger(rawValue, label, errors) {
-        const text = asText(rawValue).trim();
-        if (!text) return null;
-        if (!/^-?\d+$/.test(text)) {
-            errors.push(label + '必须是整数');
-            return null;
+            ? segments.map(function (raw) {
+                const summary = summaries ? summaries[asText(raw.userID)] : null;
+                return segmentRowHtml(raw, summary);
+            }).join('')
+            : '<tr><td colspan="12" class="empty-state">没有符合条件的片段</td></tr>';
+        let nav = '';
+        if (totalPages > 1) {
+            const prevHtml = page > 1
+                ? '<a class="page-link" href="' + esc(buildFilterHash(basePath, filters, page - 1)) + '" rel="prev" data-page="' + (page - 1) + '">上一页</a>'
+                : '<span class="page-link">上一页</span>';
+            const nextHtml = page < totalPages
+                ? '<a class="page-link" href="' + esc(buildFilterHash(basePath, filters, page + 1)) + '" rel="next" data-page="' + (page + 1) + '">下一页</a>'
+                : '<span class="page-link">下一页</span>';
+            nav = '<nav aria-label="片段列表分页"><ul class="pagination mb-0">' +
+                '<li class="page-item' + (page > 1 ? '' : ' disabled') + '">' + prevHtml + '</li>' +
+                '<li class="page-item disabled"><span class="page-link">' + page + ' / ' + totalPages + '</span></li>' +
+                '<li class="page-item' + (page < totalPages ? '' : ' disabled') + '">' + nextHtml + '</li>' +
+            '</ul></nav>';
         }
-        return parseInt(text, 10);
+        return '<div class="table-container"><div class="table-responsive">' +
+                '<table class="table table-hover modern-table align-middle">' +
+                    '<thead><tr>' +
+                        '<th scope="col">提交时间</th><th scope="col">开始</th><th scope="col">结束</th><th scope="col">时长</th>' +
+                        '<th scope="col">票数</th><th scope="col">观看</th><th scope="col">类型</th><th scope="col">操作</th>' +
+                        '<th scope="col">隐藏</th><th scope="col">伪隐藏</th><th scope="col">UUID</th><th scope="col">用户名</th>' +
+                    '</tr></thead>' +
+                    '<tbody>' + rows + '</tbody>' +
+                '</table>' +
+            '</div></div>' +
+            '<div class="page-section glass glow-border table-pagination"><div class="table-pagination-inner">' +
+                '<div class="table-summary">第 ' + page + ' / ' + totalPages + ' 页 · 共 ' + totalCount + ' 条结果</div>' +
+                nav +
+            '</div></div>';
     }
 
-    async function renderVideoRoute(route, token) {
-        const videoId = route.arg;
-        if (!isBvid(videoId)) {
-            document.title = '视频 ID 无效 | BFD Browser';
-            setApp('<div class="page">' + errorBoxHtml(
-                new ApiError('视频 ID 格式无效, 请使用 12 位 BV 号, 例如 BV1xx411c7mD.', { status: 400 }),
-                { code: '400', title: '视频 ID 无效', retry: false }
-            ) + '</div>');
+    function bindPagination(area, state, loadPage) {
+        if (!area) return;
+        area.querySelectorAll('a.page-link[data-page]').forEach(function (link) {
+            link.addEventListener('click', function (event) {
+                event.preventDefault();
+                const target = parseInt(link.getAttribute('data-page'), 10);
+                if (Number.isFinite(target) && target >= 1) loadPage(target);
+            });
+        });
+    }
+
+    function setFilterError(text) {
+        const el = document.getElementById('filterError');
+        if (!el) return;
+        el.innerHTML = text ? '<div class="alert alert-warning" role="alert">' + esc(text) + '</div>' : '';
+    }
+
+    async function loadSegmentTable(options) {
+        const { state, area, token, basePath, loadPage } = options;
+        const seq = ++state.loadSeq;
+        area.innerHTML = '<div class="table-container"><div class="table-responsive"><div class="empty-state">正在加载片段...</div></div></div>';
+        let data;
+        try {
+            data = await fetchSegmentPage(state.videoId, state.filters, state.page);
+        } catch (error) {
+            if (token !== currentToken || seq !== state.loadSeq) return;
+            showApiErrorPage(error);
             return;
         }
-        document.title = videoId + ' | BFD Browser';
-        if (!videoState || videoState.videoId !== videoId) {
-            videoState = { videoId: videoId, filters: defaultVideoFilters(), page: 1, loadSeq: 0 };
+        if (token !== currentToken || seq !== state.loadSeq) return;
+        let totalPages = Math.max(1, Math.ceil(data.totalCount / PAGE_SIZE));
+        if (data.totalCount > 0 && state.page > totalPages) {
+            state.page = totalPages;
+            history.replaceState(null, '', buildFilterHash(basePath, state.filters, state.page));
+            loadPage(totalPages);
+            return;
         }
-        const apiHost = (function () {
-            try { return new URL(getStoredApi()).host; } catch (error) { return '当前 API'; }
-        })();
-        const f = videoState.filters;
-        const player = '<div class="player"><iframe src="https://player.bilibili.com/player.html?isOutside=true&bvid=' +
-            encodeURIComponent(videoId) + '" title="小电视视频播放器" scrolling="no" frameborder="0" allowfullscreen="true" loading="lazy"></iframe></div>';
-        setApp(
-            '<div class="page">' +
-                '<div class="page-head"><div><div class="page-head-label">视频</div><h1 class="page-head-title mono">' + esc(videoId) + '</h1></div>' +
-                    '<div class="page-head-meta"><a href="https://www.bilibili.com/video/' + encodeURIComponent(videoId) + '" target="_blank" rel="noopener noreferrer">在小电视打开 ↗</a></div></div>' +
-                '<div class="video-top">' +
-                    '<section class="card player-card" aria-label="视频播放器">' + player + '</section>' +
-                    '<section class="card" aria-labelledby="video-info-title">' +
-                        '<div class="section-head"><h2 class="section-title" id="video-info-title">视频信息</h2><span class="section-sub">浏览器直接请求 API</span></div>' +
-                        '<div class="stat-grid">' +
-                            '<div class="stat-tile"><div class="stat-label">视频 ID</div><div class="stat-value mono">' + esc(videoId) + '</div></div>' +
-                            '<div class="stat-tile"><div class="stat-label">数据来源</div><div class="stat-value mono">' + esc(apiHost) + '</div></div>' +
-                            '<div class="stat-tile"><div class="stat-label">每页条数</div><div class="stat-value">' + PAGE_SIZE + '</div></div>' +
-                        '</div>' +
-                        '<p class="note">播放器由小电视提供, 片段数据来自当前 API. 下方筛选与翻页会直接请求该 API; 若无法加载, 请检查 API 是否支持 CORS 以及网络是否可用.</p>' +
-                    '</section>' +
-                '</div>' +
-                '<section class="card" aria-labelledby="filter-title">' +
-                    '<div class="section-head"><h2 class="section-title" id="filter-title">条件筛选</h2><span class="section-sub">类型与操作可单击多选</span></div>' +
-                    '<div id="filterError" role="alert"></div>' +
-                    '<form id="videoFilterForm" class="filter-form" novalidate>' +
-                        '<div class="filter-grid">' +
-                            numberInputHtml('filter-minVotes', 'minVotes', '票数下限', '默认 (-3)', f.minVotes) +
-                            numberInputHtml('filter-maxVotes', 'maxVotes', '票数上限', '不限', f.maxVotes) +
-                            numberInputHtml('filter-minViews', 'minViews', '观看下限', '不限', f.minViews) +
-                            numberInputHtml('filter-maxViews', 'maxViews', '观看上限', '不限', f.maxViews) +
-                        '</div>' +
-                        '<div class="filter-grid filter-grid--options">' +
-                            '<div class="filter-field filter-field--category"><div class="form-label" id="filter-category-label">类型 (可多选)</div>' +
-                                '<div class="filter-option-grid" role="group" aria-labelledby="filter-category-label">' + filterOptionsHtml('category', CATEGORIES, f.categories) + '</div></div>' +
-                            '<div class="filter-field filter-field--action"><div class="form-label" id="filter-actionType-label">操作类型 (可多选)</div>' +
-                                '<div class="filter-option-grid" role="group" aria-labelledby="filter-actionType-label">' + filterOptionsHtml('actionType', ACTIONS, f.actionTypes) + '</div></div>' +
-                            '<div class="filter-field"><label class="form-label" for="filter-locked">锁定</label><select name="locked" id="filter-locked" class="form-select">' + statusOptionsHtml('locked', f.locked) + '</select></div>' +
-                            '<div class="filter-field"><label class="form-label" for="filter-hidden">隐藏</label><select name="hidden" id="filter-hidden" class="form-select">' + statusOptionsHtml('hidden', f.hidden) + '</select></div>' +
-                            '<div class="filter-field"><label class="form-label" for="filter-ignored">被忽略</label><select name="ignored" id="filter-ignored" class="form-select">' + statusOptionsHtml('ignored', f.ignored) + '</select></div>' +
-                        '</div>' +
-                        '<div class="filter-actions">' +
-                            '<button type="submit" class="btn btn-primary">筛选</button>' +
-                            '<button type="button" class="btn btn-secondary" id="filterReset">清除</button>' +
-                        '</div>' +
-                    '</form>' +
-                '</section>' +
-                '<section class="card" aria-label="片段列表">' +
-                    '<div id="segmentArea">' + stateBox('正在加载片段...') + '</div>' +
-                '</section>' +
-            '</div>'
-        );
+        state.page = data.totalCount > 0 ? Math.min(state.page, totalPages) : 1;
+        setFilterError(data.filterError);
+        const summaries = await resolveUserSummaries((data.segments || []).map(function (raw) { return raw.userID; }));
+        if (token !== currentToken || seq !== state.loadSeq) return;
+        area.innerHTML = segmentAreaHtml(data, state.page, totalPages, data.totalCount, basePath, state.filters, summaries);
+        const currentCountEl = document.getElementById('video-current-count');
+        if (currentCountEl) currentCountEl.textContent = String(data.totalCount);
+        bindPagination(area, state, loadPage);
+    }
 
-        const form = document.getElementById('videoFilterForm');
-        const filterErrorEl = document.getElementById('filterError');
-        const resetBtn = document.getElementById('filterReset');
-        const area = document.getElementById('segmentArea');
-        const state = videoState;
-
-        function setFilterError(errors) {
-            if (!filterErrorEl) return;
-            filterErrorEl.innerHTML = errors && errors.length
-                ? '<div class="alert alert-warning" role="alert">筛选参数无效: ' + esc(errors.join('; ')) + '.</div>'
-                : '';
-        }
-
-        function readFilterForm() {
-            const data = new FormData(form);
-            return {
-                categories: data.getAll('category').map(String),
-                actionTypes: data.getAll('actionType').map(String),
-                minVotes: asText(data.get('minVotes')).trim(),
-                maxVotes: asText(data.get('maxVotes')).trim(),
-                minViews: asText(data.get('minViews')).trim(),
-                maxViews: asText(data.get('maxViews')).trim(),
-                locked: asText(data.get('locked')),
-                hidden: asText(data.get('hidden')),
-                ignored: asText(data.get('ignored')),
-            };
-        }
-
-        async function loadPage(page) {
-            const seq = ++state.loadSeq;
-            const filters = state.filters;
-            const errors = [];
-            const minVotes = parseFilterInteger(filters.minVotes, '投票下限', errors);
-            const maxVotes = parseFilterInteger(filters.maxVotes, '投票上限', errors);
-            const minViews = parseFilterInteger(filters.minViews, '观看下限', errors);
-            const maxViews = parseFilterInteger(filters.maxViews, '观看上限', errors);
-            if (errors.length) {
-                setFilterError(errors);
-                area.innerHTML = stateBox('请修正筛选参数后重试.');
-                return;
-            }
-            setFilterError([]);
-            const params = {
-                videoID: videoId,
-                page: Math.max(0, page - 1),
-                actionTypes: filters.actionTypes.length ? filters.actionTypes : ACTION_KEYS,
-            };
-            if (filters.categories.length) params.categories = filters.categories;
-            if (minVotes !== null) params.minVotes = minVotes;
-            if (maxVotes !== null) params.maxVotes = maxVotes;
-            if (minViews !== null) params.minViews = minViews;
-            if (maxViews !== null) params.maxViews = maxViews;
-            if (filters.locked === 'true') params.locked = true;
-            else if (filters.locked === 'false') params.locked = false;
-            if (filters.hidden === 'true') params.hidden = true;
-            else if (filters.hidden === 'false') params.hidden = false;
-            if (filters.ignored === 'true') params.ignored = true;
-            else if (filters.ignored === 'false') params.ignored = false;
-            area.innerHTML = stateBox('正在加载片段...');
-            try {
-                let data;
-                try {
-                    data = await apiGet('searchSegments', params);
-                } catch (error) {
-                    if (error instanceof ApiError && error.status === 404) data = { segmentCount: 0, segments: [] };
-                    else throw error;
-                }
-                if (token !== currentToken || seq !== state.loadSeq) return;
-                if (!data || typeof data !== 'object') {
-                    throw new ApiError('API 返回的片段数据格式无效.', { title: '响应无效' });
-                }
-                const segments = Array.isArray(data.segments) ? data.segments : [];
-                const totalCount = Math.max(0, asInt(data.segmentCount, segments.length));
-                const totalPages = Math.max(1, Math.ceil(totalCount / PAGE_SIZE));
-                if (totalCount > 0 && page > totalPages) {
-                    state.page = totalPages;
-                    loadPage(totalPages);
-                    return;
-                }
-                state.page = totalCount > 0 ? Math.min(page, totalPages) : 1;
-                area.innerHTML = segmentTableHtml({ segments: segments }, state.page, totalPages, totalCount);
-                area.querySelectorAll('[data-page]').forEach(function (button) {
-                    button.addEventListener('click', function () {
-                        const target = parseInt(button.getAttribute('data-page'), 10);
-                        if (Number.isFinite(target) && target >= 1 && target <= totalPages) {
-                            loadPage(target);
-                        }
-                    });
-                });
-            } catch (error) {
-                if (token !== currentToken || seq !== state.loadSeq) return;
-                area.innerHTML = errorBoxHtml(error, {
-                    code: error instanceof ApiError && error.status ? error.status : '!',
-                    title: errorTitle(error),
-                });
-            }
-        }
-
+    function bindFilterEvents(options) {
+        const { state, basePath, area, loadPage } = options;
+        const form = document.getElementById('filterForm');
+        const resetBtn = document.querySelector('#filterForm .formreset');
         if (form) {
             form.addEventListener('submit', function (event) {
                 event.preventDefault();
-                state.filters = readFilterForm();
+                state.filters = readFilterForm(form);
                 state.page = 1;
                 loadPage(1);
             });
@@ -1010,16 +1213,149 @@
                 if (form) form.reset();
                 state.filters = defaultVideoFilters();
                 state.page = 1;
-                setFilterError([]);
+                setFilterError('');
                 loadPage(1);
             });
         }
-        await loadPage(state.page || 1);
+    }
+
+    /* ------------------------------------------------------------------ */
+    /* Video page                                                          */
+    /* ------------------------------------------------------------------ */
+
+    function playerHtml(videoId) {
+        return '<div class="ratio ratio-16x9"><iframe src="//player.bilibili.com/player.html?isOutside=true&bvid=' + encodeURIComponent(videoId) +
+            '" title="小电视视频播放器" scrolling="no" border="0" frameborder="no" framespacing="0" allowfullscreen="true"></iframe></div>';
+    }
+
+    async function renderVideoRoute(route, token) {
+        const videoId = route.arg;
+        if (!isBvid(videoId)) {
+            showNotFoundPage();
+            return;
+        }
+        document.title = videoId + ' | BFD Browser';
+        const filters = parseFiltersFromRoute(route.query);
+        const state = { videoId: videoId, filters: filters, page: parsePageFromRoute(route.query), loadSeq: 0 };
+        const basePath = 'video/' + encodeURIComponent(videoId);
+        setApp(loadingHtml('正在加载视频片段...'));
+
+        let pageData;
+        let lockGroups;
+        let totalSubmissions;
+        try {
+            const pagePromise = fetchSegmentPage(videoId, filters, state.page);
+            const lockPromise = fetchLockGroups(videoId);
+            const totalPromise = filtersActive(filters) ? fetchTotalCount(videoId) : null;
+            pageData = await pagePromise;
+            lockGroups = await lockPromise;
+            totalSubmissions = filtersActive(filters) ? await totalPromise : pageData.totalCount;
+        } catch (error) {
+            if (token !== currentToken) return;
+            showApiErrorPage(error);
+            return;
+        }
+        if (token !== currentToken) return;
+        let totalPages = Math.max(1, Math.ceil(pageData.totalCount / PAGE_SIZE));
+        if (pageData.totalCount > 0 && state.page > totalPages) {
+            state.page = totalPages;
+            history.replaceState(null, '', buildFilterHash(basePath, state.filters, state.page));
+            try {
+                pageData = await fetchSegmentPage(videoId, state.filters, state.page);
+            } catch (error) {
+                if (token !== currentToken) return;
+                showApiErrorPage(error);
+                return;
+            }
+            if (token !== currentToken) return;
+            totalPages = Math.max(1, Math.ceil(pageData.totalCount / PAGE_SIZE));
+        }
+        if (pageData.totalCount === 0) state.page = 1;
+
+        const summaries = await resolveUserSummaries((pageData.segments || []).map(function (raw) { return raw.userID; }));
+        if (token !== currentToken) return;
+
+        setApp(
+            '<div class="page-section glass glow-border hero-section video-hero">' +
+                '<div class="hero-label">视频</div>' +
+                '<h1 class="hero-title"><span>' + esc(videoId) + '</span>' +
+                    '<a class="hero-external-link" href="https://www.bilibili.com/video/' + encodeURIComponent(videoId) + '" target="_blank" rel="noopener noreferrer">小电视' + icon('external') + '</a>' +
+                '</h1>' +
+            '</div>' +
+            '<div class="row layout-row">' +
+                '<div class="col-12 col-md-6 col-lg-5"><div class="page-section glass glow-border h-100">' + playerHtml(videoId) + '</div></div>' +
+                '<div class="col-12 col-md-6 col-lg-7 min-w-0"><div class="page-section glass glow-border h-100">' +
+                    videoInfoHtml(totalSubmissions, pageData.totalCount, lockGroups, true) +
+                '</div></div>' +
+            '</div>' +
+            filterCardHtml(filters) +
+            '<div id="segmentArea">' + segmentAreaHtml(pageData, state.page, totalPages, pageData.totalCount, basePath, filters, summaries) + '</div>'
+        );
+
+        const area = document.getElementById('segmentArea');
+        setFilterError(pageData.filterError);
+        bindPagination(area, state, loadPage);
+        bindFilterEvents({ state: state, basePath: basePath, area: area, loadPage: loadPage });
+        if (totalPages > 1 || (pageData.totalCount > 0 && state.page > 1)) {
+            history.replaceState(null, '', buildFilterHash(basePath, state.filters, state.page));
+        }
+
+        async function loadPage(page) {
+            state.page = Math.max(1, page);
+            history.pushState(null, '', buildFilterHash(basePath, state.filters, state.page));
+            await loadSegmentTable({ state: state, area: area, token: token, basePath: basePath, loadPage: loadPage });
+        }
     }
 
     /* ------------------------------------------------------------------ */
     /* User page                                                           */
     /* ------------------------------------------------------------------ */
+
+    function userStatsHtml(info) {
+        return '<div class="row layout-row"><div class="col-12 min-w-0"><div class="page-section glass glow-border">' +
+            '<div class="section-head"><h2 class="section-title">用户统计</h2></div>' +
+            '<div class="user-stats user-stats--zh">' +
+                '<div class="user-stat-tile"><div class="user-stat-label">有效提交</div><div class="user-stat-value">' + esc(asInt(info.segmentCount, 0)) + '</div></div>' +
+                '<div class="user-stat-tile"><div class="user-stat-label">被忽略/隐藏</div><div class="user-stat-value">' + esc(asInt(info.ignoredSegmentCount, 0)) + '</div></div>' +
+                '<div class="user-stat-tile"><div class="user-stat-label">有效观看</div><div class="user-stat-value">' + esc(asInt(info.viewCount, 0)) + '</div></div>' +
+                '<div class="user-stat-tile"><div class="user-stat-label">被忽略观看</div><div class="user-stat-value">' + esc(asInt(info.ignoredViewCount, 0)) + '</div></div>' +
+                '<div class="user-stat-tile"><div class="user-stat-label">节省时间</div><div class="user-stat-value">' + esc(fmtFixed(info.minutesSaved, 1)) + ' 分钟</div></div>' +
+                '<div class="user-stat-tile"><div class="user-stat-label">声誉</div><div class="user-stat-value">' + esc(fmtFixed(info.reputation, 1)) + '</div></div>' +
+                '<div class="user-stat-tile"><div class="user-stat-label">生效警告</div><div class="user-stat-value">' + esc(asInt(info.warnings, 0)) + '</div></div>' +
+                '<div class="user-stat-tile"><div class="user-stat-label">VIP</div><div class="user-stat-value">' + (asInt(info.vip, 0) !== 0 ? '👑 是' : '否') + '</div></div>' +
+            '</div>' +
+        '</div></div></div>';
+    }
+
+    function breakdownHtml(categoryRows, actionRows) {
+        if (!categoryRows.length && !actionRows.length) return '';
+        const catCol = actionRows.length ? 'col-lg-6' : '';
+        const actCol = categoryRows.length ? 'col-lg-6' : '';
+        return '<div class="row layout-row">' +
+            (categoryRows.length
+                ? '<div class="col-12 ' + catCol + ' min-w-0"><div class="page-section glass glow-border h-100"><div class="section-head"><h2 class="section-title">分类统计</h2></div><div class="breakdown-list">' +
+                    categoryRows.map(function (row) { return '<div class="breakdown-row"><span>' + esc(row.label) + '</span><span class="breakdown-count">' + esc(row.count) + '</span></div>'; }).join('') +
+                  '</div></div></div>'
+                : '') +
+            (actionRows.length
+                ? '<div class="col-12 ' + actCol + ' min-w-0"><div class="page-section glass glow-border h-100"><div class="section-head"><h2 class="section-title">操作类型统计</h2></div><div class="breakdown-list">' +
+                    actionRows.map(function (row) { return '<div class="breakdown-row"><span>' + esc(row.label) + '</span><span class="breakdown-count">' + esc(row.count) + '</span></div>'; }).join('') +
+                  '</div></div></div>'
+                : '') +
+        '</div>';
+    }
+
+    function warningsSectionHtml(info) {
+        const warnings = asInt(info.warnings, 0);
+        const reasons = parseWarningReasons(info.warningReason);
+        if (warnings <= 0 || !reasons.length) return '';
+        return '<div class="row layout-row"><div class="col-12 min-w-0"><div class="page-section glass glow-border">' +
+            '<div class="section-head"><h2 class="section-title">生效中的警告</h2></div>' +
+            '<div class="detail-stack">' +
+                reasons.map(function (reason) { return '<textarea class="form-control warning-textarea" readonly aria-label="警告原因">' + esc(reason) + '</textarea>'; }).join('') +
+            '</div>' +
+        '</div></div></div>';
+    }
 
     function recentSubmissionsHtml(contrib) {
         const rawItems = contrib && Array.isArray(contrib.recentSubmissions) ? contrib.recentSubmissions : [];
@@ -1034,252 +1370,409 @@
             const start = asFloat(raw.startTime);
             const end = asFloat(raw.endTime);
             const action = asText(raw.actionType);
+            const category = asText(raw.category);
             const status = asText(raw.status).toLowerCase();
             const statusText = SUBMISSION_STATUS[status] || '—';
-            const videoCell = isBvid(videoId)
-                ? '<a class="mono" href="' + esc(buildHash('video/' + encodeURIComponent(videoId))) + '">' + esc(videoId) + '</a>'
-                : '<span class="mono">' + esc(videoId) + '</span>';
+            const videoCell = isLinkableVideoId(videoId)
+                ? '<a href="' + esc(buildHash('video/' + encodeURIComponent(videoId))) + '">' + esc(videoId) + '</a>'
+                : '<span>' + esc(videoId) + '</span>';
             return '<tr>' +
-                '<td class="nowrap">' + esc(fmtSubmitted(raw.timeSubmitted)) + '</td>' +
-                '<td class="wrap">' + videoCell + (title ? '<div class="sub-title" title="' + esc(title) + '">' + esc(title) + '</div>' : '') + '</td>' +
-                '<td class="nowrap"><span title="' + esc(asText(raw.category)) + '">' + esc(categoryLabel(asText(raw.category))) + '</span> <span class="muted" title="' + esc(action) + '">' + esc(actionIcon(action)) + ' ' + esc(actionLabel(action)) + '</span></td>' +
-                '<td class="nowrap mono">' + (action === 'full' ? '—' : esc(fmtTimecode(start)) + '–' + esc(fmtTimecode(end))) + '</td>' +
-                '<td class="nowrap text-end">' + esc(fmtNumber(raw.skips)) + '</td>' +
-                '<td class="nowrap">' + esc(statusText) + (raw.positive === true ? ' <span class="badge badge-success">获得好评</span>' : '') + '</td>' +
-                '<td class="nowrap"><a class="uuid-link" href="' + esc(buildHash('uuid/' + encodeURIComponent(uuid))) + '" title="' + esc(uuid) + '">' + esc(shortId(uuid)) + '</a> ' +
-                    '<button type="button" class="copy-btn" data-copy="' + esc(uuid) + '">复制</button></td>' +
-                '</tr>';
+                '<td class="text-nowrap">' + esc(fmtSubmitted(raw.timeSubmitted)) + '</td>' +
+                '<td class="submission-video">' + videoCell + (title ? '<div class="submission-title" title="' + esc(title) + '">' + esc(title) + '</div>' : '') + '</td>' +
+                '<td class="text-nowrap"><span class="submission-category">' + esc(categoryLabel(category)) + '</span> <span class="submission-action" title="' + esc(action) + '">' + esc(actionIcon(action)) + ' ' + esc(actionLabel(action)) + '</span></td>' +
+                '<td class="text-nowrap">' + (action === 'full' ? '—' : esc(fmtTimecode(start)) + '–' + esc(fmtTimecode(end))) + '</td>' +
+                '<td class="text-nowrap text-end">' + esc(asInt(raw.skips, 0)) + '</td>' +
+                '<td class="text-nowrap">' + esc(statusText) + (raw.positive === true ? ' <span class="submission-positive">获得好评</span>' : '') + '</td>' +
+                '<td class="text-nowrap"><div class="submission-actions">' +
+                    '<button type="button" class="clip" data-value="' + esc(uuid) + '" title="复制片段 UUID" aria-label="复制片段 UUID">' + icon('copy') + '</button>' +
+                    '<a href="' + esc(buildHash('uuid/' + encodeURIComponent(uuid))) + '" class="cell-link" title="查看片段详情" aria-label="查看片段详情">' + icon('external') + '</a>' +
+                '</div></td>' +
+            '</tr>';
         }).join('');
-        return '<section class="card" aria-labelledby="recent-title">' +
-            '<div class="section-head"><h2 class="section-title" id="recent-title">最近提交的片段</h2><span class="section-sub">共 ' + items.length + ' 条</span></div>' +
-            '<div class="table-wrap"><table class="data-table">' +
-            '<thead><tr><th>提交时间</th><th>视频</th><th>分类 / 操作</th><th>片段时间</th><th class="text-end">被跳过</th><th>状态</th><th>操作</th></tr></thead>' +
-            '<tbody>' + rows + '</tbody></table></div>' +
-            '<p class="note">最多显示 API 返回的最近 10 条提交记录, 不是完整历史.</p>' +
-            '</section>';
+        return '<div class="row layout-row"><div class="col-12 min-w-0"><div class="page-section glass glow-border">' +
+            '<div class="section-head"><h2 class="section-title">最近提交的片段</h2><span class="section-sub">共 ' + items.length + ' 条</span></div>' +
+            '<div class="table-container"><table class="table table-hover modern-table align-middle">' +
+                '<thead><tr><th scope="col">提交时间</th><th scope="col">视频</th><th scope="col">分类 / 操作</th><th scope="col">片段时间</th><th scope="col" class="text-end">被跳过</th><th scope="col">状态</th><th scope="col">操作</th></tr></thead>' +
+                '<tbody>' + rows + '</tbody>' +
+            '</table></div>' +
+            '<div class="small text-muted mt-2">最多显示扩展 API 返回的最近 10 条提交记录, 不是完整历史.</div>' +
+        '</div></div></div>';
     }
 
-    function warningsHtml(info) {
-        const warnings = asInt(info.warnings, 0);
-        if (warnings <= 0) return '';
-        let raw = info.warningReason;
-        let reasons = [];
-        if (typeof raw === 'string' && raw.trim()) reasons = [raw.trim()];
-        else if (Array.isArray(raw)) reasons = raw.map(asText).filter(Boolean);
-        if (!reasons.length) return '';
-        return '<section class="card" aria-labelledby="warnings-title"><div class="section-head"><h2 class="section-title" id="warnings-title">生效中的警告</h2><span class="section-sub">' + warnings + ' 条</span></div>' +
-            reasons.map(function (reason) { return '<pre class="code-block" style="margin-bottom:8px">' + esc(reason) + '</pre>'; }).join('') + '</section>';
+    function lastSegmentHtml(segment) {
+        if (!segment) return '';
+        const uuid = asText(segment.UUID);
+        const videoId = asText(segment.videoID);
+        const start = asFloat(segment.startTime);
+        const end = asFloat(segment.endTime);
+        const action = asText(segment.actionType);
+        const category = asText(segment.category);
+        return '<div class="row layout-row"><div class="col-12 min-w-0"><div class="page-section glass glow-border">' +
+            '<div class="section-head"><h2 class="section-title">最近提交的片段</h2></div>' +
+            '<div class="user-stats user-stats--zh">' +
+                '<div class="user-stat-tile"><div class="user-stat-label">片段 UUID</div><div class="user-stat-value"><a href="' + esc(buildHash('uuid/' + encodeURIComponent(uuid))) + '">' + esc(uuid) + '</a></div></div>' +
+                '<div class="user-stat-tile"><div class="user-stat-label">视频</div><div class="user-stat-value">' + (isLinkableVideoId(videoId) ? '<a href="' + esc(buildHash('video/' + encodeURIComponent(videoId))) + '">' + esc(videoId) + '</a>' : '<span>' + esc(videoId) + '</span>') + '</div></div>' +
+                '<div class="user-stat-tile"><div class="user-stat-label">类型</div><div class="user-stat-value">' + esc(actionIcon(action)) + ' ' + esc(categoryLabel(category)) + '</div></div>' +
+                '<div class="user-stat-tile"><div class="user-stat-label">片段时间</div><div class="user-stat-value">' + esc(fmtTimecode(start)) + '–' + esc(fmtTimecode(end)) + ' (' + esc(fmtTimecode(end - start)) + ')</div></div>' +
+                '<div class="user-stat-tile"><div class="user-stat-label">提交时间</div><div class="user-stat-value">' + esc(fmtSubmitted(segment.timeSubmitted)) + '</div></div>' +
+                '<div class="user-stat-tile"><div class="user-stat-label">票数 / 观看</div><div class="user-stat-value">' + esc(asInt(segment.votes, 0)) + ' / ' + esc(asInt(segment.views, 0)) + '</div></div>' +
+            '</div>' +
+        '</div></div></div>';
     }
 
     async function renderUserRoute(route, token) {
         const userId = route.arg;
         if (!userId) {
-            document.title = '用户不存在 | BFD Browser';
-            setApp('<div class="page">' + errorBoxHtml(new ApiError('缺少用户 ID.', { status: 404 }), { code: '404', title: '用户不存在', retry: false }) + '</div>');
+            showNotFoundPage();
             return;
         }
         document.title = userId + ' | BFD Browser';
-        setApp('<div class="page">' + stateBox('正在加载用户信息...') + '</div>');
+        setApp(loadingHtml('正在加载用户信息...'));
+        let info;
         try {
-            let info;
-            try {
-                info = await apiGet('userInfo', { publicUserID: userId });
-            } catch (error) {
-                if (error instanceof ApiError && error.status === 404) {
-                    if (token !== currentToken) return;
-                    throw new ApiError('未找到该用户, 请确认用户 ID 是否正确.', { status: 404, title: '用户不存在' });
-                }
-                throw error;
-            }
-            if (token !== currentToken) return;
-            if (!info || typeof info !== 'object' || !asText(info.userID)) {
-                throw new ApiError('API 返回的用户信息不完整.', { title: '响应无效' });
-            }
-            const results = await Promise.allSettled([
-                apiGet('userStats', { publicUserID: userId, fetchCategoryStats: true, fetchActionTypeStats: true }),
-                apiGet('contributionStats', { publicUserID: userId }),
-            ]);
-            if (token !== currentToken) return;
-            const stats = results[0].status === 'fulfilled' && results[0].value && typeof results[0].value === 'object' ? results[0].value : null;
-            const contrib = results[1].status === 'fulfilled' && results[1].value && typeof results[1].value === 'object' ? results[1].value : null;
-            const infoId = asText(info.userID);
-            const rawName = asText(info.userName);
-            const hasCustomName = Boolean(rawName) && rawName !== infoId;
-            const displayName = hasCustomName ? rawName : infoId;
-            const isVip = asInt(info.vip, 0) !== 0;
-            const categoryRows = breakdownRows(stats && stats.categoryCount, CATEGORY_KEYS, categoryLabel);
-            const actionRows = breakdownRows(stats && stats.actionTypeCount, ACTION_KEYS, actionLabel);
-            const breakdown = (categoryRows.length || actionRows.length)
-                ? '<div class="two-col">' +
-                    (categoryRows.length ? '<section class="card" aria-labelledby="cat-stats-title"><div class="section-head"><h2 class="section-title" id="cat-stats-title">分类统计</h2></div><div class="breakdown-list">' + categoryRows.map(function (row) { return '<div class="breakdown-row"><span>' + esc(row.label) + '</span><span class="breakdown-count">' + esc(fmtNumber(row.count)) + '</span></div>'; }).join('') + '</div></section>' : '') +
-                    (actionRows.length ? '<section class="card" aria-labelledby="act-stats-title"><div class="section-head"><h2 class="section-title" id="act-stats-title">操作类型统计</h2></div><div class="breakdown-list">' + actionRows.map(function (row) { return '<div class="breakdown-row"><span>' + esc(row.label) + '</span><span class="breakdown-count">' + esc(fmtNumber(row.count)) + '</span></div>'; }).join('') + '</div></section>' : '') +
-                  '</div>'
-                : '';
-            const recent = recentSubmissionsHtml(contrib);
-            const recentFallback = !recent && contrib === null
-                ? '<div class="alert alert-info" role="status">未能加载最近提交记录; 当前 API 可能不支持 contributionStats 或请求失败.</div>'
-                : '';
-            setApp(
-                '<div class="page">' +
-                    '<div class="page-head"><div><div class="page-head-label">用户</div><h1 class="page-head-title">' + esc(displayName) + '</h1>' +
-                        '<div class="entity-id"><span>用户 ID:</span><span class="mono">' + esc(infoId) + '</span><button type="button" class="copy-btn" data-copy="' + esc(infoId) + '">复制</button>' +
-                        (hasCustomName ? '<span class="badge">已设置用户名</span>' : '') + (isVip ? '<span class="badge badge-brand">👑 VIP</span>' : '') + '</div></div>' +
-                        '<div class="page-head-meta"><a href="https://github.com/BilibiliSponsorBlock/plugin" target="_blank" rel="noopener noreferrer">BiliFlashDrop 扩展</a></div></div>' +
-                    '<section class="card" aria-labelledby="user-stats-title">' +
-                        '<div class="section-head"><h2 class="section-title" id="user-stats-title">用户统计</h2><span class="section-sub">来自 userInfo / userStats</span></div>' +
-                        '<div class="stat-grid">' +
-                            '<div class="stat-tile"><div class="stat-label">有效提交</div><div class="stat-value">' + esc(fmtNumber(info.segmentCount)) + '</div></div>' +
-                            '<div class="stat-tile"><div class="stat-label">被忽略/隐藏</div><div class="stat-value">' + esc(fmtNumber(info.ignoredSegmentCount)) + '</div></div>' +
-                            '<div class="stat-tile"><div class="stat-label">有效观看</div><div class="stat-value">' + esc(fmtNumber(info.viewCount)) + '</div></div>' +
-                            '<div class="stat-tile"><div class="stat-label">被忽略观看</div><div class="stat-value">' + esc(fmtNumber(info.ignoredViewCount)) + '</div></div>' +
-                            '<div class="stat-tile"><div class="stat-label">节省时间</div><div class="stat-value">' + esc(fmtOneDecimal(info.minutesSaved)) + ' 分钟</div></div>' +
-                            '<div class="stat-tile"><div class="stat-label">声誉</div><div class="stat-value">' + esc(fmtOneDecimal(info.reputation)) + '</div></div>' +
-                            '<div class="stat-tile"><div class="stat-label">生效警告</div><div class="stat-value">' + esc(fmtNumber(info.warnings)) + '</div></div>' +
-                            '<div class="stat-tile"><div class="stat-label">VIP</div><div class="stat-value">' + (isVip ? '👑 是' : '否') + '</div></div>' +
-                        '</div>' +
-                    '</section>' +
-                    breakdown +
-                    warningsHtml(info) +
-                    recent +
-                    recentFallback +
-                '</div>'
-            );
+            info = await apiGet('userInfo', { publicUserID: userId });
         } catch (error) {
             if (token !== currentToken) return;
-            setApp('<div class="page">' + errorBoxHtml(error) + '</div>');
+            showApiErrorPage(error);
+            return;
         }
+        if (token !== currentToken) return;
+        if (!info || typeof info !== 'object' || !asText(info.userID)) {
+            if (token !== currentToken) return;
+            showApiErrorPage(new ApiError('无法从 SponsorBlock API 获取数据: 无法连接 SponsorBlock API.', { pageStatus: 503 }));
+            return;
+        }
+        const infoId = asText(info.userID);
+        const rawName = asText(info.userName);
+        const hasCustomName = Boolean(rawName) && rawName !== infoId;
+        const isVip = asInt(info.vip, 0) !== 0;
+
+        const results = await Promise.allSettled([
+            apiGet('userStats', { publicUserID: userId, fetchCategoryStats: true, fetchActionTypeStats: true }),
+            apiGet('contributionStats', { publicUserID: userId }),
+        ]);
+        if (token !== currentToken) return;
+        const stats = results[0].status === 'fulfilled' && results[0].value && typeof results[0].value === 'object' ? results[0].value : null;
+        const contrib = results[1].status === 'fulfilled' && results[1].value && typeof results[1].value === 'object' ? results[1].value : null;
+        const categoryRows = breakdownRows(stats && stats.categoryCount, CATEGORY_KEYS, categoryLabel);
+        const actionRows = breakdownRows(stats && stats.actionTypeCount, ACTION_KEYS, actionLabel);
+
+        let recentHtml = recentSubmissionsHtml(contrib);
+        if (!recentHtml) {
+            const lastId = asText(info.lastSegmentID || info.lastSegmentId);
+            if (lastId) {
+                try {
+                    const data = await apiGet('segmentInfo', { UUID: lastId });
+                    if (token !== currentToken) return;
+                    let segment = null;
+                    if (Array.isArray(data)) {
+                        if (data.length && data[0] && typeof data[0] === 'object') segment = data[0];
+                    } else if (data && typeof data === 'object') segment = data;
+                    if (segment && asText(segment.UUID)) recentHtml = lastSegmentHtml(segment);
+                } catch (error) {
+                    /* tolerate a missing last segment */
+                }
+            }
+        }
+        if (token !== currentToken) return;
+
+        setApp(
+            '<div class="page-section glass glow-border hero-section">' +
+                '<div class="hero-label">用户 ID</div>' +
+                '<h1 class="hero-title">' + esc(infoId) + (isVip ? '<span class="ms-1" title="VIP">👑</span>' : '') + '</h1>' +
+                '<div class="hero-meta"><div class="hero-meta-item"><span class="hero-icon">' + icon('user') + '</span><span>用户名</span>' +
+                    (hasCustomName
+                        ? '<a href="' + esc(buildHash('username/' + encodeURIComponent(rawName))) + '">' + esc(rawName) + '</a>'
+                        : '<span>—</span>') +
+                '</div></div>' +
+            '</div>' +
+            userStatsHtml(info) +
+            breakdownHtml(categoryRows, actionRows) +
+            warningsSectionHtml(info) +
+            recentHtml
+        );
+    }
+
+    /* ------------------------------------------------------------------ */
+    /* Username page                                                       */
+    /* ------------------------------------------------------------------ */
+
+    async function renderUsernameRoute(route, token) {
+        const username = route.arg;
+        if (!username) {
+            showNotFoundPage();
+            return;
+        }
+        document.title = username + ' | BFD Browser';
+        setApp(loadingHtml('正在查找用户...'));
+        let rawMatches;
+        try {
+            rawMatches = await apiGet('userID', { username: username, exact: true });
+        } catch (error) {
+            if (token !== currentToken) return;
+            if (error instanceof ApiError && error.pageStatus === 404) showNotFoundPage();
+            else showApiErrorPage(error);
+            return;
+        }
+        if (token !== currentToken) return;
+        if (!Array.isArray(rawMatches) || !rawMatches.length) {
+            showNotFoundPage();
+            return;
+        }
+        const ordered = [];
+        const seen = new Set();
+        rawMatches.forEach(function (raw) {
+            if (!raw || typeof raw !== 'object') return;
+            const id = asText(raw.userID);
+            if (!id || seen.has(id)) return;
+            seen.add(id);
+            ordered.push({ id: id, fallbackName: asText(raw.userName) || id });
+        });
+        if (!ordered.length) {
+            showNotFoundPage();
+            return;
+        }
+        const resolved = await Promise.all(ordered.map(function (item) { return fetchUserInfo(item.id); }));
+        if (token !== currentToken) return;
+        const matches = ordered.map(function (item, index) {
+            const info = resolved[index] && typeof resolved[index] === 'object' ? resolved[index] : null;
+            const id = info ? (asText(info.userID) || item.id) : item.id;
+            const rawName = info ? asText(info.userName) : item.fallbackName;
+            const customName = rawName && rawName !== id ? rawName : '';
+            return {
+                id: id,
+                customName: customName,
+                vip: info ? asInt(info.vip, 0) !== 0 : false,
+                segmentCount: info ? asInt(info.segmentCount, 0) : 0,
+                viewCount: info ? asInt(info.viewCount, 0) : 0,
+                minutesSaved: info ? asFloat(info.minutesSaved) : 0,
+            };
+        });
+        const cards = matches.map(function (user) {
+            return '<a class="entity-link-card match-card" href="' + esc(buildHash('user/' + encodeURIComponent(user.id))) + '">' +
+                '<span class="match-head"><span>' + esc(user.id) + '</span>' +
+                    (user.vip ? '<span title="该用户为 VIP">👑</span>' : '') +
+                    (user.customName ? '<span class="match-name">' + esc(user.customName) + '</span>' : '') +
+                '</span>' +
+                '<span class="match-meta">有效提交 ' + esc(user.segmentCount) + ' · 有效观看 ' + esc(user.viewCount) + ' · 节省时间 ' + esc(fmtFixed(user.minutesSaved, 1)) + ' 分钟</span>' +
+            '</a>';
+        }).join('');
+        setApp(
+            '<div class="page-section glass glow-border hero-section">' +
+                '<div class="hero-label">用户名</div>' +
+                '<h1 class="hero-title">' + esc(username) + '</h1>' +
+                '<div class="hero-meta"><div class="hero-meta-item"><span class="hero-icon">' + icon('users') + '</span><span>匹配用户数</span><span>' + matches.length + '</span></div></div>' +
+            '</div>' +
+            '<div class="row layout-row"><div class="col-12 min-w-0"><div class="page-section glass glow-border">' +
+                '<div class="section-head"><h2 class="section-title">匹配的用户</h2></div>' +
+                '<div class="entity-links-grid">' + cards + '</div>' +
+            '</div></div></div>'
+        );
     }
 
     /* ------------------------------------------------------------------ */
     /* UUID page                                                           */
     /* ------------------------------------------------------------------ */
 
+    function useridDetailsHtml(info) {
+        const id = asText(info.userID);
+        const rawName = asText(info.userName);
+        const customName = rawName && rawName !== id ? rawName : '';
+        const vip = asInt(info.vip, 0) !== 0;
+        return '<div class="user-stats user-stats--zh">' +
+            '<div class="user-stat-tile"><div class="user-stat-label">用户名</div><div class="user-stat-value">' +
+                (customName ? '<a href="' + esc(buildHash('username/' + encodeURIComponent(customName))) + '">' + esc(customName) + '</a>' : '—') +
+                (vip ? '<span title="该用户为 VIP" class="ms-1">👑</span>' : '') +
+            '</div></div>' +
+            '<div class="user-stat-tile"><div class="user-stat-label">有效提交</div><div class="user-stat-value">' + esc(asInt(info.segmentCount, 0)) + '</div></div>' +
+            '<div class="user-stat-tile"><div class="user-stat-label">有效观看</div><div class="user-stat-value">' + esc(asInt(info.viewCount, 0)) + '</div></div>' +
+            '<div class="user-stat-tile"><div class="user-stat-label">节省时间</div><div class="user-stat-value">' + esc(fmtFixed(info.minutesSaved, 1)) + ' 分钟</div></div>' +
+            '<div class="user-stat-tile"><div class="user-stat-label">用户 ID</div><div class="user-stat-value"><a href="' + esc(buildHash('user/' + encodeURIComponent(id))) + '">' + esc(id) + '</a></div></div>' +
+        '</div>';
+    }
+
+    function submitterFallbackHtml(userId) {
+        return '<div class="user-stats user-stats--zh">' +
+            '<div class="user-stat-tile"><div class="user-stat-label">用户名</div><div class="user-stat-value">—</div></div>' +
+            '<div class="user-stat-tile"><div class="user-stat-label">用户 ID</div><div class="user-stat-value"><a href="' + esc(buildHash('user/' + encodeURIComponent(userId))) + '">' + esc(userId) + '</a></div></div>' +
+            '<div class="user-stat-tile"><div class="user-stat-label">VIP</div><div class="user-stat-value">否</div></div>' +
+        '</div>' +
+        '<p class="search-note">未获取到该用户的详细资料, 可点击用户 ID 查看.</p>';
+    }
+
+    function uuidSegmentInfoHtml(segment, submitter) {
+        const start = asFloat(segment.startTime);
+        const end = asFloat(segment.endTime);
+        const category = asText(segment.category);
+        const action = asText(segment.actionType);
+        const hidden = asInt(segment.hidden, 0);
+        const shadow = asInt(segment.shadowHidden, 0);
+        const locked = asInt(segment.locked, 0);
+        const vip = Boolean(submitter && asInt(submitter.vip, 0) !== 0);
+        const videoDuration = asFloat(segment.videoDuration);
+        let hiddenTitle = '';
+        if (hidden === 2) hiddenTitle = '该片段被自动审核机制隐藏';
+        else if (hidden) hiddenTitle = '该片段因视频时长变化被隐藏';
+        return '<div class="section-head"><h2 class="section-title">片段信息</h2></div>' +
+            '<div class="user-stats user-stats--zh uuid-segment-stats">' +
+                '<div class="user-stat-tile"><div class="user-stat-label">提交时间</div><div class="user-stat-value">' + esc(fmtSubmitted(segment.timeSubmitted)) + '</div></div>' +
+                '<div class="user-stat-tile"><div class="user-stat-label">视频时长</div><div class="user-stat-value">' + (videoDuration > 0 ? esc(fmtDuration(videoDuration)) : '—') + '</div></div>' +
+                '<div class="user-stat-tile user-stat-tile--span-2"><div class="user-stat-label">片段时间</div><div class="user-stat-value">' +
+                    esc(fmtTimecode(start)) + '–' + esc(fmtTimecode(end)) + ' (' + esc(fmtTimecode(end - start)) + ') ' + esc(actionIcon(action)) + ' ' + esc(categoryLabel(category)) +
+                '</div></div>' +
+                '<div class="user-stat-tile user-stat-tile--span-2"><div class="uuid-segment-numeric-row">' +
+                    '<div><div class="user-stat-label">票数</div><div class="user-stat-value">' + esc(asInt(segment.votes, 0)) +
+                        (locked ? '<span title="该片段被 VIP 锁定">🔒</span>' : '') + (vip ? '<span title="该用户为 VIP">👑</span>' : '') + '</div></div>' +
+                    '<div><div class="user-stat-label">观看</div><div class="user-stat-value">' + esc(asInt(segment.views, 0)) + '</div></div>' +
+                    '<div><div class="user-stat-label">隐藏</div><div class="user-stat-value"><span' + (hidden ? ' title="' + esc(hiddenTitle) + '"' : '') + '>' + (hidden ? '❌' : '—') + '</span></div></div>' +
+                    '<div><div class="user-stat-label">伪隐藏</div><div class="user-stat-value"><span' + (shadow ? ' title="该片段已被伪隐藏"' : '') + '>' + (shadow ? '❌' : '—') + '</span></div></div>' +
+                '</div></div>' +
+                '<div class="user-stat-tile user-stat-tile--span-2"><div class="user-stat-label">User Agent</div><div class="user-stat-value">' + (esc(asText(segment.userAgent)) || '—') + '</div></div>' +
+            '</div>';
+    }
+
     async function renderUuidRoute(route, token) {
         const uuid = route.arg;
         if (!uuid) {
-            document.title = '片段不存在 | BFD Browser';
-            setApp('<div class="page">' + errorBoxHtml(new ApiError('缺少片段 UUID.', { status: 404 }), { code: '404', title: '片段不存在', retry: false }) + '</div>');
+            showNotFoundPage();
             return;
         }
-        document.title = '片段 ' + shortId(uuid) + ' | BFD Browser';
-        setApp('<div class="page">' + stateBox('正在加载片段详情...') + '</div>');
+        document.title = uuid + ' | BFD Browser';
+        const filters = parseFiltersFromRoute(route.query);
+        const state = { videoId: '', filters: filters, page: parsePageFromRoute(route.query), loadSeq: 0 };
+        const basePath = 'uuid/' + encodeURIComponent(uuid);
+        setApp(loadingHtml('正在加载片段详情...'));
+
+        let data;
         try {
-            let data;
-            try {
-                data = await apiGet('segmentInfo', { UUID: uuid });
-            } catch (error) {
-                if (error instanceof ApiError && error.status === 404) {
-                    if (token !== currentToken) return;
-                    throw new ApiError('未找到该片段, 请确认 UUID 是否正确.', { status: 404, title: '片段不存在' });
-                }
-                throw error;
-            }
-            if (token !== currentToken) return;
-            let segment = null;
-            if (Array.isArray(data)) {
-                if (data.length && data[0] && typeof data[0] === 'object') segment = data[0];
-            } else if (data && typeof data === 'object') {
-                segment = data;
-            }
-            if (!segment || !asText(segment.UUID)) {
-                throw new ApiError('未找到该片段, 请确认 UUID 是否正确.', { status: 404, title: '片段不存在' });
-            }
-            const segmentUuid = asText(segment.UUID);
-            const videoId = asText(segment.videoID);
-            const userId = asText(segment.userID);
-            let submitter = null;
-            if (userId) {
-                try {
-                    submitter = await apiGet('userInfo', { publicUserID: userId });
-                } catch (error) {
-                    if (!(error instanceof ApiError)) throw error;
-                }
-                if (token !== currentToken) return;
-                if (!submitter || typeof submitter !== 'object') submitter = null;
-            }
-            const start = asFloat(segment.startTime);
-            const end = asFloat(segment.endTime);
-            const category = asText(segment.category);
-            const action = asText(segment.actionType);
-            const hidden = asInt(segment.hidden, 0);
-            const shadow = asInt(segment.shadowHidden, 0);
-            const locked = asInt(segment.locked, 0);
-            const linkable = isBvid(videoId);
-            const player = linkable
-                ? '<div class="player"><iframe src="https://player.bilibili.com/player.html?isOutside=true&bvid=' + encodeURIComponent(videoId) +
-                  '" title="小电视视频播放器" scrolling="no" frameborder="0" allowfullscreen="true" loading="lazy"></iframe></div>'
-                : '<div class="state-box">该片段不属于可嵌入的小电视视频.</div>';
-            const submitterHtml = submitter
-                ? (function () {
-                    const submitterId = asText(submitter.userID) || userId;
-                    const rawName = asText(submitter.userName);
-                    const customName = rawName && rawName !== submitterId ? rawName : '';
-                    const display = customName || submitterId;
-                    const vip = asInt(submitter.vip, 0) !== 0;
-                    return '<div class="entity-head"><h3 class="entity-name" style="font-size:1.05rem">' + esc(display) + '</h3>' +
-                        (vip ? '<span class="badge badge-brand">👑 VIP</span>' : '') + '</div>' +
-                        '<div class="entity-id"><span>用户 ID:</span><span class="mono">' + esc(submitterId) + '</span><button type="button" class="copy-btn" data-copy="' + esc(submitterId) + '">复制</button></div>' +
-                        '<div class="stat-grid" style="margin-top:10px">' +
-                            '<div class="stat-tile"><div class="stat-label">有效提交</div><div class="stat-value">' + esc(fmtNumber(submitter.segmentCount)) + '</div></div>' +
-                            '<div class="stat-tile"><div class="stat-label">有效观看</div><div class="stat-value">' + esc(fmtNumber(submitter.viewCount)) + '</div></div>' +
-                            '<div class="stat-tile"><div class="stat-label">节省时间</div><div class="stat-value">' + esc(fmtOneDecimal(submitter.minutesSaved)) + ' 分钟</div></div>' +
-                            '<div class="stat-tile"><div class="stat-label">声誉</div><div class="stat-value">' + esc(fmtOneDecimal(submitter.reputation)) + '</div></div>' +
-                        '</div>' +
-                        '<div class="link-row"><a href="' + esc(buildHash('user/' + encodeURIComponent(submitterId))) + '">查看用户详情 →</a></div>';
-                })()
-                : '<p class="note" style="margin-top:0">未获取到该用户的详细资料, 可点击用户 ID 查看.</p>' +
-                  '<div class="entity-id"><span class="mono">' + esc(userId || '—') + '</span>' +
-                  (userId ? '<button type="button" class="copy-btn" data-copy="' + esc(userId) + '">复制</button>' : '') + '</div>' +
-                  (userId ? '<div class="link-row"><a href="' + esc(buildHash('user/' + encodeURIComponent(userId))) + '">查看用户详情 →</a></div>' : '');
-            const hiddenText = hidden || shadow ? '❌' : '—';
-            const hiddenTitle = hidden === 2 ? '该片段被自动审核机制隐藏' : (hidden ? '该片段因视频时长变化被隐藏' : (shadow ? '该片段已被伪隐藏' : ''));
-            const videoLink = linkable
-                ? '<a href="' + esc(buildHash('video/' + encodeURIComponent(videoId))) + '">在同站查看视频片段列表 →</a>'
-                : '';
-            const bilibiliLink = linkable
-                ? '<a href="https://www.bilibili.com/video/' + encodeURIComponent(videoId) + '?t=' + Math.max(0, Math.floor(start)) + '#requiredSegment=' + encodeURIComponent(segmentUuid) + '" target="_blank" rel="noopener noreferrer">在小电视打开 (从片段开始) ↗</a>'
-                : '';
-            setApp(
-                '<div class="page">' +
-                    '<div class="page-head"><div><div class="page-head-label">片段</div><h1 class="page-head-title mono" style="font-size:clamp(1rem,2vw,1.3rem);word-break:break-all">' + esc(segmentUuid) + '</h1>' +
-                        '<div class="entity-id"><span>提交时间: ' + esc(fmtSubmitted(segment.timeSubmitted)) + '</span><button type="button" class="copy-btn" data-copy="' + esc(segmentUuid) + '">复制 UUID</button></div></div>' +
-                        '<div class="page-head-meta">' + videoLink + '</div></div>' +
-                    '<div class="video-top">' +
-                        '<section class="card player-card" aria-label="视频播放器">' + player + '</section>' +
-                        '<section class="card" aria-labelledby="segment-info-title">' +
-                            '<div class="section-head"><h2 class="section-title" id="segment-info-title">片段信息</h2><span class="section-sub">来自 segmentInfo</span></div>' +
-                            '<div class="stat-grid">' +
-                                '<div class="stat-tile"><div class="stat-label">类型</div><div class="stat-value" title="' + esc(category) + '">' + esc(categoryLabel(category)) + '</div></div>' +
-                                '<div class="stat-tile"><div class="stat-label">操作</div><div class="stat-value" title="' + esc(action) + '">' + esc(actionIcon(action)) + ' ' + esc(actionLabel(action)) + '</div></div>' +
-                                '<div class="stat-tile"><div class="stat-label">片段时间</div><div class="stat-value mono">' + esc(fmtTimecode(start)) + '–' + esc(fmtTimecode(end)) + '</div><div class="stat-hint">时长 ' + esc(fmtDuration(end - start)) + '</div></div>' +
-                                '<div class="stat-tile"><div class="stat-label">票数</div><div class="stat-value">' + esc(fmtNumber(segment.votes)) + (locked ? ' <span title="该片段被 VIP 锁定">🔒</span>' : '') + '</div></div>' +
-                                '<div class="stat-tile"><div class="stat-label">观看</div><div class="stat-value">' + esc(fmtNumber(segment.views)) + '</div></div>' +
-                                '<div class="stat-tile"><div class="stat-label">隐藏 / 伪隐藏</div><div class="stat-value"><span title="' + esc(hiddenTitle) + '">' + esc(hiddenText) + '</span></div></div>' +
-                                '<div class="stat-tile"><div class="stat-label">视频时长</div><div class="stat-value">' + (asFloat(segment.videoDuration) > 0 ? esc(fmtDuration(segment.videoDuration)) : '—') + '</div></div>' +
-                                '<div class="stat-tile"><div class="stat-label">声誉</div><div class="stat-value">' + esc(fmtNumber(segment.reputation)) + '</div></div>' +
-                            '</div>' +
-                            (asText(segment.description)
-                                ? '<div style="margin-top:12px"><div class="detail-label">描述</div><pre class="code-block">' + esc(segment.description) + '</pre></div>'
-                                : '') +
-                            '<div class="detail-grid" style="margin-top:12px">' +
-                                '<div class="detail-row"><div class="detail-label">视频 ID</div><div class="detail-value mono">' + esc(videoId || '—') + '</div></div>' +
-                                '<div class="detail-row"><div class="detail-label">User Agent</div><div class="detail-value mono" style="font-size:.76rem">' + esc(asText(segment.userAgent) || '—') + '</div></div>' +
-                            '</div>' +
-                            (videoLink || bilibiliLink ? '<div class="link-row">' + videoLink + bilibiliLink + '</div>' : '') +
-                        '</section>' +
-                    '</div>' +
-                    '<div class="two-col">' +
-                        '<section class="card" aria-labelledby="submitter-title"><div class="section-head"><h2 class="section-title" id="submitter-title">提交者</h2><span class="section-sub">来自 userInfo</span></div>' + submitterHtml + '</section>' +
-                        '<section class="card" aria-labelledby="uuid-extra-title"><div class="section-head"><h2 class="section-title" id="uuid-extra-title">UUID 与链接</h2></div>' +
-                            '<pre class="code-block">' + esc(segmentUuid) + '</pre>' +
-                            '<div class="link-row"><a href="#/">返回首页</a>' + (linkable ? '<a href="' + esc(buildHash('video/' + encodeURIComponent(videoId))) + '">视频页</a>' : '') + (userId ? '<a href="' + esc(buildHash('user/' + encodeURIComponent(userId))) + '">用户页</a>' : '') + '</div>' +
-                        '</section>' +
-                    '</div>' +
-                '</div>'
-            );
+            data = await apiGet('segmentInfo', { UUID: uuid });
         } catch (error) {
             if (token !== currentToken) return;
-            setApp('<div class="page">' + errorBoxHtml(error) + '</div>');
+            showApiErrorPage(error);
+            return;
+        }
+        if (token !== currentToken) return;
+        let segment = null;
+        if (Array.isArray(data)) {
+            if (data.length && data[0] && typeof data[0] === 'object') segment = data[0];
+        } else if (data && typeof data === 'object') {
+            segment = data;
+        }
+        if (!segment || !asText(segment.UUID)) {
+            showNotFoundPage();
+            return;
+        }
+        const segmentUuid = asText(segment.UUID);
+        const videoId = asText(segment.videoID);
+        const userId = asText(segment.userID);
+        const linkable = isLinkableVideoId(videoId);
+        state.videoId = videoId;
+
+        let submitter = null;
+        let pageData = { segments: [], totalCount: 0, filterError: '' };
+        let lockGroups = { skip: null, mute: null, full: null };
+        let totalSubmissions = 0;
+        let totalPages = 1;
+        try {
+            const submitterPromise = userId ? fetchUserInfo(userId) : Promise.resolve(null);
+            const lockPromise = linkable ? fetchLockGroups(videoId) : Promise.resolve(lockGroups);
+            let pagePromise = Promise.resolve(pageData);
+            let totalPromise = Promise.resolve(0);
+            if (linkable) {
+                pagePromise = fetchSegmentPage(videoId, filters, state.page);
+                totalPromise = filtersActive(filters) ? fetchTotalCount(videoId) : null;
+            }
+            const results = await Promise.all([submitterPromise, lockPromise, pagePromise, totalPromise]);
+            submitter = results[0] && typeof results[0] === 'object' ? results[0] : null;
+            lockGroups = results[1] || lockGroups;
+            pageData = results[2] || pageData;
+            totalSubmissions = filtersActive(filters) ? (results[3] || 0) : pageData.totalCount;
+        } catch (error) {
+            if (token !== currentToken) return;
+            showApiErrorPage(error);
+            return;
+        }
+        if (token !== currentToken) return;
+        totalPages = Math.max(1, Math.ceil(pageData.totalCount / PAGE_SIZE));
+        if (pageData.totalCount > 0 && state.page > totalPages) {
+            state.page = totalPages;
+            history.replaceState(null, '', buildFilterHash(basePath, state.filters, state.page));
+            if (linkable) {
+                try {
+                    pageData = await fetchSegmentPage(videoId, state.filters, state.page);
+                } catch (error) {
+                    if (token !== currentToken) return;
+                    showApiErrorPage(error);
+                    return;
+                }
+                if (token !== currentToken) return;
+                totalPages = Math.max(1, Math.ceil(pageData.totalCount / PAGE_SIZE));
+            }
+        }
+        if (pageData.totalCount === 0) state.page = 1;
+
+        const summaries = await resolveUserSummaries((pageData.segments || []).map(function (raw) { return raw.userID; }));
+        if (token !== currentToken) return;
+
+        const submitterVip = Boolean(submitter && asInt(submitter.vip, 0) !== 0);
+        const player = isBvid(videoId)
+            ? playerHtml(videoId)
+            : '<div class="empty-state">该片段所属视频无法嵌入播放.</div>';
+        const videoDetails = linkable
+            ? videoInfoHtml(totalSubmissions, pageData.totalCount, lockGroups, false) +
+              '<div class="video-section-links"><a href="https://www.bilibili.com/video/' + encodeURIComponent(videoId) +
+              (asFloat(segment.startTime) > 0 ? '?t=' + Math.floor(asFloat(segment.startTime)) + 's' : '') +
+              '#requiredSegment=' + encodeURIComponent(segmentUuid) +
+              '" target="_blank" rel="noopener noreferrer">小电视视频页 (从片段开始播放)' + icon('external') + '</a></div>'
+            : '';
+        const submitterCard = submitter
+            ? '<div class="section-head"><h2 class="section-title">提交者</h2></div>' + useridDetailsHtml(submitter)
+            : '<div class="section-head"><h2 class="section-title">提交者</h2></div>' + submitterFallbackHtml(userId);
+        const tableHtml = linkable
+            ? filterCardHtml(filters) + '<div id="segmentArea">' + segmentAreaHtml(pageData, state.page, totalPages, pageData.totalCount, basePath, filters, summaries) + '</div>'
+            : '';
+
+        setApp(
+            '<div class="page-section glass glow-border hero-section uuid-hero">' +
+                '<div class="hero-label">片段</div>' +
+                '<h1 class="hero-title">' + esc(segmentUuid) + '</h1>' +
+                '<div class="hero-meta">' +
+                    '<div class="hero-meta-item"><span class="hero-icon">' + icon('video') + '</span><span>视频</span>' +
+                        (linkable ? '<a href="' + esc(buildHash('video/' + encodeURIComponent(videoId))) + '">' + esc(videoId) + '</a>' : '<span>' + esc(videoId) + '</span>') +
+                    '</div>' +
+                    '<div class="hero-divider"></div>' +
+                    '<div class="hero-meta-item"><span class="hero-icon">' + icon('user') + '</span><span>用户</span>' +
+                        '<a href="' + esc(buildHash('user/' + encodeURIComponent(userId))) + '">' + esc(userId) + '</a>' +
+                        (submitterVip ? '<span title="该用户为 VIP">👑</span>' : '') +
+                    '</div>' +
+                '</div>' +
+            '</div>' +
+            '<div class="row layout-row">' +
+                '<div class="col-12 col-md-6 col-lg-5"><div class="page-section glass glow-border h-100">' + player + '</div></div>' +
+                '<div class="col-12 col-md-6 col-lg-7 min-w-0"><div class="page-section glass glow-border h-100">' + uuidSegmentInfoHtml(segment, submitter) + '</div></div>' +
+            '</div>' +
+            '<div class="row layout-row">' +
+                '<div class="col-12 col-lg-6"><div class="page-section glass glow-border h-100">' + videoDetails + '</div></div>' +
+                '<div class="col-12 col-lg-6"><div class="page-section glass glow-border h-100">' + submitterCard + '</div></div>' +
+            '</div>' +
+            tableHtml
+        );
+
+        if (linkable) {
+            const area = document.getElementById('segmentArea');
+            setFilterError(pageData.filterError);
+            bindPagination(area, state, loadPage);
+            bindFilterEvents({ state: state, basePath: basePath, area: area, loadPage: loadPage });
+            if (totalPages > 1 || (pageData.totalCount > 0 && state.page > 1)) {
+                history.replaceState(null, '', buildFilterHash(basePath, state.filters, state.page));
+            }
+        }
+
+        async function loadPage(page) {
+            if (!linkable) return;
+            state.page = Math.max(1, page);
+            history.pushState(null, '', buildFilterHash(basePath, state.filters, state.page));
+            await loadSegmentTable({ state: state, area: document.getElementById('segmentArea'), token: token, basePath: basePath, loadPage: loadPage });
         }
     }
 
@@ -1313,21 +1806,19 @@
     }
 
     document.addEventListener('click', function (event) {
-        const copyButton = event.target.closest('[data-copy]');
-        if (copyButton) {
-            const value = copyButton.getAttribute('data-copy') || '';
-            const original = copyButton.textContent;
-            copyText(value).then(function (ok) {
-                copyButton.textContent = ok ? '已复制' : '复制失败';
-                setTimeout(function () {
-                    if (copyButton.isConnected) copyButton.textContent = original;
-                }, 1200);
-            });
+        const clip = event.target.closest('.clip[data-value]');
+        if (clip) {
+            copyText(clip.getAttribute('data-value') || '');
             return;
         }
-        const retryButton = event.target.closest('[data-retry]');
-        if (retryButton) {
-            renderRoute();
+        const copyButton = event.target.closest('[data-copy]');
+        if (copyButton) {
+            copyText(copyButton.getAttribute('data-copy') || '');
+            return;
+        }
+        const tableLink = event.target.closest('a.page-link[data-page]');
+        if (tableLink) {
+            event.preventDefault();
         }
     });
 
@@ -1336,8 +1827,13 @@
     });
 
     function init() {
-        paintTheme(currentTheme());
-        if (themeToggle) themeToggle.addEventListener('click', toggleTheme);
+        const themeButton = document.getElementById('darkmode');
+        if (themeButton) {
+            themeButton.addEventListener('click', function () {
+                if (typeof darkmode !== 'undefined') darkmode.toggleDarkMode();
+                else document.documentElement.classList.toggle('dark');
+            });
+        }
         renderRoute();
     }
 

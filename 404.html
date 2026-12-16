@@ -1,17 +1,91 @@
-<!doctype html>
-<html lang="zh-CN">
+<!DOCTYPE html>
+<html lang="zh-CN" class="dark">
+
 <head>
-    <meta charset="utf-8">
+    <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta http-equiv="refresh" content="0; url=./">
-    <title>页面未找到 | BFD Browser</title>
-    <style>
-        body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #0e1015; color: #f4f1f6; font-family: "Noto Sans SC", "Microsoft YaHei", system-ui, sans-serif; }
-        a { color: #fb7299; }
-    </style>
-    <script>location.replace('./');</script>
+    <meta name="theme-color" content="#fb7299">
+    <title>Not Found | BFD Browser</title>
+    <link rel="icon" type="image/png" href="/BFD-Browser/logo.png">
+    <link rel="stylesheet" href="/BFD-Browser/vendor/bootstrap-nightshade.min.css">
+    <link rel="stylesheet" href="/BFD-Browser/styles.css">
 </head>
-<body>
-    <p>页面未找到, 正在返回 <a href="./">BFD Browser 首页</a>...</p>
+
+<body class="app-body">
+    <svg xmlns="http://www.w3.org/2000/svg" aria-hidden="true" style="position:absolute;width:0;height:0;overflow:hidden">
+        <symbol id="i-settings" viewBox="0 0 24 24"><line x1="4" y1="6" x2="20" y2="6"/><circle cx="9" cy="6" r="2" fill="var(--surface)"/><line x1="4" y1="12" x2="20" y2="12"/><circle cx="15" cy="12" r="2" fill="var(--surface)"/><line x1="4" y1="18" x2="20" y2="18"/><circle cx="8" cy="18" r="2" fill="var(--surface)"/></symbol>
+        <symbol id="i-external" viewBox="0 0 24 24"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></symbol>
+        <symbol id="i-arrow-right" viewBox="0 0 24 24"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></symbol>
+        <symbol id="i-theme" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 0 0 18z" fill="currentColor" stroke="none"/></symbol>
+    </svg>
+
+    <div class="container-fluid app-shell">
+        <header class="app-topbar">
+            <nav class="app-navbar" aria-label="主导航">
+                <a class="app-brand" href="/BFD-Browser/">
+                    <span class="brand-mark"><img src="/BFD-Browser/logo.png" alt=""></span>
+                    <span class="brand-copy">
+                        <span class="brand-name">BFD Browser</span>
+                        <span class="brand-sub">我将闪电般空降 · 片段查看器</span>
+                    </span>
+                </a>
+                <div class="app-nav-actions">
+                    <a class="app-nav-link" href="https://github.com/BilibiliSponsorBlock/plugin" target="_blank" rel="noopener noreferrer">
+                        <svg class="icon" aria-hidden="true"><use href="#i-external"></use></svg>扩展项目
+                    </a>
+                    <a class="app-nav-link" href="/BFD-Browser/#/settings">
+                        <svg class="icon" aria-hidden="true"><use href="#i-settings"></use></svg>API 设置
+                    </a>
+                    <button class="theme-toggle" id="darkmode" type="button" title="切换暗色 / 亮色模式" aria-label="切换暗色 / 亮色模式">
+                        <svg class="icon" aria-hidden="true"><use href="#i-theme"></use></svg><span>暗色/亮色模式</span>
+                    </button>
+                </div>
+            </nav>
+        </header>
+
+        <main class="app-main">
+            <div class="page-section glass glow-border error-card">
+                <div class="error-glyph" aria-hidden="true">404</div>
+                <div class="error-copy">
+                    <div class="hero-label">页面未找到</div>
+                    <h1 class="error-title">404 · 页面未找到</h1>
+                    <p class="error-message">Whatever you just tried to look for couldn't be found</p>
+                    <a href="/BFD-Browser/" class="btn btn-primary">返回首页<svg class="icon" aria-hidden="true"><use href="#i-arrow-right"></use></svg></a>
+                </div>
+            </div>
+        </main>
+
+        <footer class="app-footer">
+            <div class="app-footer-main">
+                <div class="app-footer-note">
+                    <span class="footer-mark"><img src="/BFD-Browser/logo.png" alt=""></span>
+                    <div>
+                        数据通过 SponsorBlock 兼容 API 按需获取, 页面不保存数据库镜像.
+                        <a href="/BFD-Browser/#/settings">API 设置</a>
+                    </div>
+                </div>
+                <div class="app-footer-license">
+                    BFD Browser 基于
+                    <a href="https://github.com/hanydd/BSBbrowser" target="_blank" rel="noopener noreferrer">BSBbrowser</a> (移植自
+                    <a href="https://github.com/Lartza/SBbrowser" target="_blank" rel="noopener noreferrer">SBbrowser</a>), 采用 AGPL-3.0-or-later 开源协议. 使用
+                    <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/" target="_blank" rel="noopener noreferrer">CC BY-NC-SA 4.0</a>
+                    协议的<a href="https://github.com/BilibiliSponsorBlock/plugin" target="_blank" rel="noopener noreferrer">我将闪电般空降 (BiliFlashDrop)</a>数据.
+                </div>
+            </div>
+        </footer>
+    </div>
+
+    <script src="/BFD-Browser/vendor/darkmode.min.js"></script>
+    <script>
+        (function () {
+            var button = document.getElementById('darkmode');
+            if (!button) return;
+            button.addEventListener('click', function () {
+                if (typeof darkmode !== 'undefined') darkmode.toggleDarkMode();
+                else document.documentElement.classList.toggle('dark');
+            });
+        })();
+    </script>
 </body>
+
 </html>

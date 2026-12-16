@@ -1,64 +1,79 @@
-<!doctype html>
-<html lang="zh-CN" data-theme="dark">
+<!DOCTYPE html>
+<html lang="zh-CN" class="dark">
+
 <head>
-    <meta charset="utf-8">
+    <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="color-scheme" content="dark light">
+    <meta name="theme-color" content="#fb7299">
     <title>BFD Browser | 我将闪电般空降 · 片段查看器</title>
-    <meta name="description" content="BFD Browser 简易静态版: 输入 SponsorBlock 兼容 API 地址后, 在浏览器中直接查看视频片段, 用户与片段 UUID 信息.">
     <link rel="icon" type="image/png" href="./logo.png">
+    <link rel="stylesheet" href="./vendor/bootstrap-nightshade.min.css">
     <link rel="stylesheet" href="./styles.css">
-    <script>
-        try {
-            var savedTheme = localStorage.getItem('bfd_theme');
-            if (savedTheme === 'light' || savedTheme === 'dark') {
-                document.documentElement.dataset.theme = savedTheme;
-            }
-        } catch (error) {}
-    </script>
 </head>
-<body>
-    <a class="skip-link" href="#app">跳到主要内容</a>
-    <div class="app-shell">
-        <header class="topbar">
-            <nav class="navbar" aria-label="主导航">
-                <a class="brand" href="#/" aria-label="BFD Browser 首页">
+
+<body class="app-body">
+    <svg xmlns="http://www.w3.org/2000/svg" aria-hidden="true" style="position:absolute;width:0;height:0;overflow:hidden">
+        <symbol id="i-play" viewBox="0 0 24 24"><polygon points="6 4 20 12 6 20 6 4" fill="currentColor" stroke="none"/></symbol>
+        <symbol id="i-user" viewBox="0 0 24 24"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></symbol>
+        <symbol id="i-users" viewBox="0 0 24 24"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></symbol>
+        <symbol id="i-hash" viewBox="0 0 24 24"><line x1="4" y1="9" x2="20" y2="9"/><line x1="4" y1="15" x2="20" y2="15"/><line x1="10" y1="3" x2="8" y2="21"/><line x1="16" y1="3" x2="14" y2="21"/></symbol>
+        <symbol id="i-tag" viewBox="0 0 24 24"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><line x1="7" y1="7" x2="7.01" y2="7"/></symbol>
+        <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/></symbol>
+        <symbol id="i-skip" viewBox="0 0 24 24"><polygon points="5 4 15 12 5 20 5 4" fill="currentColor" stroke="none"/><line x1="19" y1="5" x2="19" y2="19"/></symbol>
+        <symbol id="i-settings" viewBox="0 0 24 24"><line x1="4" y1="6" x2="20" y2="6"/><circle cx="9" cy="6" r="2" fill="var(--surface)"/><line x1="4" y1="12" x2="20" y2="12"/><circle cx="15" cy="12" r="2" fill="var(--surface)"/><line x1="4" y1="18" x2="20" y2="18"/><circle cx="8" cy="18" r="2" fill="var(--surface)"/></symbol>
+        <symbol id="i-external" viewBox="0 0 24 24"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></symbol>
+        <symbol id="i-arrow-right" viewBox="0 0 24 24"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></symbol>
+        <symbol id="i-theme" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 0 0 18z" fill="currentColor" stroke="none"/></symbol>
+        <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></symbol>
+        <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></symbol>
+        <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><line x1="12" y1="11" x2="12" y2="16"/><line x1="12" y1="7.5" x2="12.01" y2="7.5"/></symbol>
+        <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></symbol>
+        <symbol id="i-video" viewBox="0 0 24 24"><polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2" ry="2"/></symbol>
+        <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></symbol>
+    </svg>
+
+    <div class="container-fluid app-shell">
+        <header class="app-topbar">
+            <nav class="app-navbar" aria-label="主导航">
+                <a class="app-brand" href="#/">
                     <span class="brand-mark"><img src="./logo.png" alt=""></span>
                     <span class="brand-copy">
                         <span class="brand-name">BFD Browser</span>
                         <span class="brand-sub">我将闪电般空降 · 片段查看器</span>
                     </span>
                 </a>
-                <div class="nav-actions">
-                    <a class="nav-link" href="#/" data-nav="home">首页</a>
-                    <a class="nav-link" href="#/settings" data-nav="settings">API 设置</a>
-                    <button class="theme-toggle" id="themeToggle" type="button" title="切换暗色 / 亮色模式" aria-label="切换暗色 / 亮色模式">
-                        <span class="theme-icon" id="themeIcon" aria-hidden="true">☾</span><span id="themeLabel">暗色</span>
+                <div class="app-nav-actions">
+                    <a class="app-nav-link" href="https://github.com/BilibiliSponsorBlock/plugin" target="_blank"
+                        rel="noopener noreferrer">
+                        <svg class="icon" aria-hidden="true"><use href="#i-external"></use></svg>扩展项目
+                    </a>
+                    <a class="app-nav-link" href="#/settings">
+                        <svg class="icon" aria-hidden="true"><use href="#i-settings"></use></svg>API 设置
+                    </a>
+                    <button class="theme-toggle" id="darkmode" type="button" title="切换暗色 / 亮色模式"
+                        aria-label="切换暗色 / 亮色模式">
+                        <svg class="icon" aria-hidden="true"><use href="#i-theme"></use></svg><span>暗色/亮色模式</span>
                     </button>
                 </div>
             </nav>
         </header>
 
-        <main class="app-main" id="app" tabindex="-1">
-            <div class="state-box" role="status">正在加载...</div>
-        </main>
+        <main class="app-main" id="app"></main>
 
-        <footer class="footer">
-            <div class="footer-main">
-                <div class="footer-note">
+        <footer class="app-footer">
+            <div class="app-footer-main">
+                <div class="app-footer-note">
                     <span class="footer-mark"><img src="./logo.png" alt=""></span>
                     <div>
                         数据通过 SponsorBlock 兼容 API 按需获取, 页面不保存数据库镜像.
-                        <a href="#/settings">API 设置</a>
-                        <span class="api-status" id="footerApi"></span>
+                        <a href="#/settings">API 设置</a><span class="footer-badge" id="footerBadge" title="当前使用自定义 API 地址" hidden>自定义</span>
+                        <div class="footer-api" id="footerApi" hidden>API: <a id="footerApiLink" href="#" target="_blank" rel="noopener noreferrer"></a></div>
                     </div>
                 </div>
-                <div class="footer-license">
-                    BFD Browser 静态简易版 · 基于
-                    <a href="https://github.com/hanydd/BSBbrowser" target="_blank" rel="noopener noreferrer">BSBbrowser</a>
-                    (移植自
-                    <a href="https://github.com/Lartza/SBbrowser" target="_blank" rel="noopener noreferrer">SBbrowser</a>),
-                    采用 AGPL-3.0-or-later 开源协议. 使用
+                <div class="app-footer-license">
+                    BFD Browser 基于
+                    <a href="https://github.com/hanydd/BSBbrowser" target="_blank" rel="noopener noreferrer">BSBbrowser</a> (移植自
+                    <a href="https://github.com/Lartza/SBbrowser" target="_blank" rel="noopener noreferrer">SBbrowser</a>), 采用 AGPL-3.0-or-later 开源协议. 使用
                     <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/" target="_blank" rel="noopener noreferrer">CC BY-NC-SA 4.0</a>
                     协议的<a href="https://github.com/BilibiliSponsorBlock/plugin" target="_blank" rel="noopener noreferrer">我将闪电般空降 (BiliFlashDrop)</a>数据.
                 </div>
@@ -66,9 +81,8 @@
         </footer>
     </div>
 
-    <noscript>
-        <div class="noscript">此页面需要启用 JavaScript 才能查询 API 并显示内容.</div>
-    </noscript>
-    <script src="./app.js" defer></script>
+    <script src="./vendor/darkmode.min.js"></script>
+    <script src="./app.js"></script>
 </body>
+
 </html>
