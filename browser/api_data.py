@@ -768,11 +768,13 @@ def fetch_home_dashboard(
     *,
     client=None,
     rank_sort: str = 'submissions',
+    rank_page: int = 1,
     leaderboard_limit: int = 10,
 ) -> dict[str, Any]:
-    """Return overview, today stats, category breakdown, 7-day history, and Top 10 leaderboard."""
+    """Return overview, today stats, category breakdown, 7-day history, and leaderboard."""
     api = client or get_client()
     normalized_sort = rank_sort if rank_sort in VALID_LEADERBOARD_SORTS else 'submissions'
+    normalized_page = max(1, _as_int(rank_page, 1))
     tiles, error_message, overview_payload, used_community_fallback = _fetch_overview_bundle(api)
 
     today_stats: list[dict] = []
@@ -783,13 +785,23 @@ def fetch_home_dashboard(
             logger.warning('Could not load communityStats: %s', exc)
 
     leaderboard_rows: list[dict] = []
+    leaderboard_page = normalized_page
+    leaderboard_total = 0
+    leaderboard_total_pages = 1
     try:
         leaderboard_payload = api.get_leaderboard(
             sort=normalized_sort,
-            page=1,
+            page=normalized_page,
             limit=leaderboard_limit,
         )
         leaderboard_rows = _leaderboard_rows(leaderboard_payload)
+        pagination = leaderboard_payload.get('pagination') if isinstance(leaderboard_payload, dict) else None
+        if isinstance(pagination, dict):
+            leaderboard_page = max(1, _as_int(pagination.get('page'), normalized_page))
+            leaderboard_total = max(0, _as_int(pagination.get('total'), len(leaderboard_rows)))
+            leaderboard_total_pages = max(1, _as_int(pagination.get('totalPages'), 1))
+        else:
+            leaderboard_total = len(leaderboard_rows)
     except SponsorBlockApiError as exc:
         logger.warning('Could not load leaderboard: %s', exc)
 
@@ -801,4 +813,9 @@ def fetch_home_dashboard(
         'overview_history': _overview_history(overview_payload, limit=7),
         'leaderboard_rows': leaderboard_rows,
         'leaderboard_sort': normalized_sort,
+        'leaderboard_page': leaderboard_page,
+        'leaderboard_total': leaderboard_total,
+        'leaderboard_total_pages': leaderboard_total_pages,
+        'leaderboard_has_previous': leaderboard_page > 1,
+        'leaderboard_has_next': leaderboard_page < leaderboard_total_pages,
     }

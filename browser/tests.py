@@ -300,6 +300,12 @@ class FakeApiClient:
 
         self.leaderboard_calls = []
         self.leaderboard_result = {
+            'pagination': {
+                'page': 1,
+                'limit': 10,
+                'total': 25,
+                'totalPages': 3,
+            },
             'rows': [
                 {
                     'rank': 1,
@@ -995,11 +1001,14 @@ class BrowserViewTests(SimpleTestCase):
     def test_home_invalid_rank_sort_defaults_to_submissions(self):
         self.api.leaderboard_error = None
 
-        response = self.client.get('/?rank_sort=invalid')
+        response = self.client.get('/?rank_sort=invalid&rank_page=2')
 
         self.assertEqual(response.status_code, 200)
+        self.assertContains(response, '第 1 / 3 页')
+        self.assertContains(response, '共 25 位')
+        self.assertContains(response, '?rank_sort=submissions&rank_page=2')
         self.assertEqual(self.api.leaderboard_calls, [
-            {'sort': 'submissions', 'page': 1, 'limit': 10, 'category': None},
+            {'sort': 'submissions', 'page': 2, 'limit': 10, 'category': None},
         ])
 
     def test_home_redirects_video_ids_and_urls(self):

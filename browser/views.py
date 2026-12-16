@@ -112,7 +112,12 @@ def _setup_redirect(request):
 def _search_error_context(request, search_error: str | None = None) -> dict:
     client = _api_client(request)
     rank_sort = (request.GET.get('rank_sort') or '').strip()
-    context = fetch_home_dashboard(client=client, rank_sort=rank_sort)
+    raw_page = (request.GET.get('rank_page') or '').strip()
+    try:
+        rank_page = max(1, int(raw_page)) if raw_page else 1
+    except ValueError:
+        rank_page = 1
+    context = fetch_home_dashboard(client=client, rank_sort=rank_sort, rank_page=rank_page)
     context['search_error'] = search_error or ''
     return context
 
