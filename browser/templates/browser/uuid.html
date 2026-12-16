@@ -63,7 +63,7 @@
     <div class="col-12 col-md-6 col-lg-5">
         <div class="page-section glass glow-border h-100">
             <div class="ratio ratio-16x9">
-                <iframe src="//player.bilibili.com/player.html?isOutside=true&bvid={{ videoid }}" title="小电视视频播放器"
+                <iframe src="//player.bilibili.com/player.html?isOutside=true&bvid={{ videoid }}" title="B站视频播放器"
                     scrolling="no" border="0" frameborder="no" framespacing="0" allowfullscreen="true"></iframe>
             </div>
         </div>
@@ -130,7 +130,7 @@
             </div>
             {% include "browser/snippets/videodetails.html" %}
             <div class="video-section-links">
-                <a href="https://www.bilibili.com/video/{{ videoid }}{% if segment.start_time %}?t={{ segment.start_time|floatformat:0 }}s{% endif %}#requiredSegment={{ segment.uuid }}" target="_blank" rel="noopener noreferrer">小电视视频页 (从片段开始播放)<svg class="icon" aria-hidden="true"><use href="#i-external"></use></svg></a>
+                <a href="https://www.bilibili.com/video/{{ videoid }}{% if segment.start_time %}?t={{ segment.start_time|floatformat:0 }}s{% endif %}#requiredSegment={{ segment.uuid }}" target="_blank" rel="noopener noreferrer">B站视频页 (从片段开始播放)<svg class="icon" aria-hidden="true"><use href="#i-external"></use></svg></a>
             </div>
         </div>
     </div>

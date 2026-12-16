@@ -118,14 +118,14 @@ class StatsProxyApiTests(SimpleTestCase):
 
     @patch("browser.stats_api._client")
     def test_json_responses_keep_utf8_user_names(self, client_factory):
-        payload = {**TOP_USERS, "userNames": ["小电视用户"]}
+        payload = {**TOP_USERS, "userNames": ["B站用户"]}
         self._mock_client(client_factory, "get_top_users", result=payload)
 
         response = self.client.get("/api/getTopUsers?sortType=2")
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json(), payload)
-        self.assertIn("小电视用户".encode("utf-8"), response.content)
+        self.assertIn("B站用户".encode("utf-8"), response.content)
         self.assertNotIn(b"\\u5c0f", response.content)
 
     @patch("browser.stats_api._client")

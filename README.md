@@ -1,6 +1,6 @@
 # BFD Browser
 
-基于 Django 的 SponsorBlock 兼容 API Web 查询界面, 用于查询小电视视频赞助片段, 用户统计与片段 UUID 详情. 纯 API 按需查询, 无本地数据库, 不依赖 PostgreSQL 或 Redis.
+基于 Django 的 SponsorBlock 兼容 API Web 查询界面, 用于查询B站视频赞助片段, 用户统计与片段 UUID 详情. 纯 API 按需查询, 无本地数据库, 不依赖 PostgreSQL 或 Redis.
 
 ## 功能与技术栈
 

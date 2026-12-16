@@ -51,7 +51,7 @@ def is_bvid(value: str) -> bool:
 
 
 def extract_video_id(value: str) -> str:
-    """Accept a BVID or a 小电视 video URL and return the BVID."""
+    """Accept a BVID or a B站 video URL and return the BVID."""
     raw = (value or '').strip()
     if is_bvid(raw):
         return raw
@@ -164,7 +164,7 @@ def index(request):
             return render(
                 request,
                 'browser/index.html',
-                _search_error_context(request, '无法从输入中识别视频 ID, 请使用 BV 号或小电视视频链接.'),
+                _search_error_context(request, '无法从输入中识别视频 ID, 请使用 BV 号或B站视频链接.'),
             )
     if username:
         return redirect('username', username=username)
