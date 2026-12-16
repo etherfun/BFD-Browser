@@ -1,14 +1,15 @@
-# BFD Browser
+# BFD Browser (GitHub Pages 站点)
 
-BFD Browser 的 GitHub Pages 部署版本: 使用纯静态 HTML/CSS/JS 实现, 无需构建, 界面, 文案与交互与完整版保持一致, 可直接部署到 GitHub Pages.
+本分支 (`gh-pages`) 是 BFD Browser 的 GitHub Pages 站点源码: 使用纯静态 HTML/CSS/JS 实现, 无需构建, 界面, 文案与交互与完整版保持一致.
 
 在线访问: <https://etherfun.github.io/BFD-Browser/>
 
-## 独立仓库说明
+## 仓库与分支结构
 
-本仓库是 BFD Browser 的**独立仓库**, 不是原项目的 GitHub fork, 不加入原项目的 fork 网络, 也不依赖原项目的 GitHub Actions 或后端. 它基于 [BSBbrowser](https://github.com/hanydd/BSBbrowser) (移植自 [SBbrowser](https://github.com/Lartza/SBbrowser)) 的界面风格与页面结构, 使用原版的 Bootstrap Nightshade 主题, BFD 主题样式和页面模板样式, 以浏览器端 JavaScript 重新实现数据获取与页面渲染.
+- `main`: 完整 BFD Browser (Django) 应用源码.
+- `gh-pages`: 本分支, GitHub Pages 站点源码 (纯静态文件, 位于分支根目录).
 
-完整后端版 (Django) 依赖服务器代理, 服务端默认 API, HttpOnly Cookie 和缓存等能力, 无法直接部署到 GitHub Pages. 本仓库把页面与数据请求整体搬到浏览器中运行, 使站点可以托管在 GitHub Pages 上.
+[etherfun/BFD-Browser](https://github.com/etherfun/BFD-Browser) 是 [hanydd/BSBbrowser](https://github.com/hanydd/BSBbrowser) 的 GitHub fork. 完整后端版依赖服务器代理, 服务端默认 API, HttpOnly Cookie 和缓存等能力, 无法直接部署到 GitHub Pages; `gh-pages` 分支把页面与数据请求整体搬到浏览器中运行, 使站点可以托管在 GitHub Pages 上. 站点基于原版 [BSBbrowser](https://github.com/hanydd/BSBbrowser) (移植自 [SBbrowser](https://github.com/Lartza/SBbrowser)) 的界面风格与页面结构, 使用原版的 Bootstrap Nightshade 主题, BFD 主题样式和页面模板样式, 以浏览器端 JavaScript 重新实现数据获取与页面渲染.
 
 ## 功能
 
@@ -55,13 +56,19 @@ BFD Browser 的 GitHub Pages 部署版本: 使用纯静态 HTML/CSS/JS 实现, �
 
 ## 本地预览
 
-仓库无需构建, 也不依赖 npm 包. 在仓库根目录运行任意静态文件服务器即可:
+站点无需构建, 也不依赖 npm 包. 检出 `gh-pages` 分支后, 在根目录运行任意静态文件服务器即可:
 
 ```powershell
 python -m http.server 8000
 ```
 
 然后打开 <http://127.0.0.1:8000/>. 不要直接双击 `index.html` 以 `file://` 打开, 某些浏览器会拦截跨域 `fetch` 请求; 请使用本地 HTTP 服务.
+
+## 部署
+
+- GitHub Pages 的发布源设置为 `gh-pages` 分支的根目录 (`/`), 站点地址为 <https://etherfun.github.io/BFD-Browser/>.
+- 修改 `gh-pages` 分支并推送后, GitHub Pages 会自动重新构建. `main` 分支是完整 Django 应用, 不会触发 Pages 构建.
+- 站点使用哈希路由, 不需要额外的服务器重写规则.
 
 ## 项目结构
 
