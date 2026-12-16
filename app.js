@@ -137,7 +137,7 @@
             const match = /^\/video\/(BV[0-9A-Za-z]{10})(?:\/|$)/.exec(url.pathname || '');
             if (match) return match[1];
         }
-        throw new Error('无法从输入中识别视频 ID, 请使用 BV 号或小电视视频链接.');
+        throw new Error('无法从输入中识别视频 ID, 请使用 BV 号或B站视频链接.');
     }
 
     function shortId(value) {
@@ -838,7 +838,7 @@
                 '<div class="section-head"><h2 class="section-title" id="home-search-title">快速检索</h2><span class="section-sub">按视频, 用户或片段 UUID 查找</span></div>' +
                 '<div id="searchMsg" role="alert"></div>' +
                 '<div class="search-toolbar">' +
-                    searchCardHtml('video', 'play', '视频 ID', 'videoid', 'BV 号或小电视视频链接', 512) +
+                    searchCardHtml('video', 'play', '视频 ID', 'videoid', 'BV 号或B站视频链接', 512) +
                     searchCardHtml('username', 'user', '用户名', 'username', '用户名', 64) +
                     searchCardHtml('userid', 'hash', '用户 ID', 'userid', '用户公开 ID', 128) +
                     searchCardHtml('uuid', 'tag', '片段 UUID', 'uuid', '片段 UUID', 128) +
@@ -852,7 +852,7 @@
             '<section class="page-section glass glow-border home-guide">' +
                 '<div class="section-head"><h2 class="section-title">使用指南</h2><span class="section-sub">三步找到想要的片段</span></div>' +
                 '<div class="guide-grid">' +
-                    '<div class="guide-step"><div class="guide-step-top"><span class="guide-num">01</span><h3>输入检索条件</h3></div><p>粘贴视频 ID 或小电视链接, 也可以输入用户名, 公开用户 ID 或片段 UUID.</p></div>' +
+                    '<div class="guide-step"><div class="guide-step-top"><span class="guide-num">01</span><h3>输入检索条件</h3></div><p>粘贴视频 ID 或B站链接, 也可以输入用户名, 公开用户 ID 或片段 UUID.</p></div>' +
                     '<div class="guide-step"><div class="guide-step-top"><span class="guide-num">02</span><h3>浏览并筛选片段</h3></div><p>在视频页按类型, 操作, 票数与观看范围筛选, 查看每个片段的起止时间和状态.</p></div>' +
                     '<div class="guide-step"><div class="guide-step-top"><span class="guide-num">03</span><h3>查看用户与详情</h3></div><p>进入用户页查看统计和最近提交, 或打开片段 UUID 页查看详情.</p></div>' +
                 '</div>' +
@@ -925,7 +925,7 @@
                 const input = form.querySelector('input');
                 const value = input ? input.value.trim() : '';
                 if (!value) {
-                    showError(kind === 'video' ? '请输入视频 ID 或小电视视频链接.' : '请填写检索内容.');
+                    showError(kind === 'video' ? '请输入视频 ID 或B站视频链接.' : '请填写检索内容.');
                     if (input) input.focus();
                     return;
                 }
@@ -1475,7 +1475,7 @@
 
     function playerHtml(videoId) {
         return '<div class="ratio ratio-16x9"><iframe src="//player.bilibili.com/player.html?isOutside=true&bvid=' + encodeURIComponent(videoId) +
-            '" title="小电视视频播放器" scrolling="no" border="0" frameborder="no" framespacing="0" allowfullscreen="true"></iframe></div>';
+            '" title="B站视频播放器" scrolling="no" border="0" frameborder="no" framespacing="0" allowfullscreen="true"></iframe></div>';
     }
 
     async function renderVideoRoute(route, token) {
@@ -1529,7 +1529,7 @@
             '<div class="page-section glass glow-border hero-section video-hero">' +
                 '<div class="hero-label">视频</div>' +
                 '<h1 class="hero-title"><span>' + esc(videoId) + '</span>' +
-                    '<a class="hero-external-link" href="https://www.bilibili.com/video/' + encodeURIComponent(videoId) + '" target="_blank" rel="noopener noreferrer">小电视' + icon('external') + '</a>' +
+                    '<a class="hero-external-link" href="https://www.bilibili.com/video/' + encodeURIComponent(videoId) + '" target="_blank" rel="noopener noreferrer">B站' + icon('external') + '</a>' +
                 '</h1>' +
             '</div>' +
             '<div class="row layout-row">' +
@@ -1973,7 +1973,7 @@
               '<div class="video-section-links"><a href="https://www.bilibili.com/video/' + encodeURIComponent(videoId) +
               (asFloat(segment.startTime) > 0 ? '?t=' + Math.floor(asFloat(segment.startTime)) + 's' : '') +
               '#requiredSegment=' + encodeURIComponent(segmentUuid) +
-              '" target="_blank" rel="noopener noreferrer">小电视视频页 (从片段开始播放)' + icon('external') + '</a></div>'
+              '" target="_blank" rel="noopener noreferrer">B站视频页 (从片段开始播放)' + icon('external') + '</a></div>'
             : '';
         const submitterCard = submitter
             ? '<div class="section-head"><h2 class="section-title">提交者</h2></div>' + useridDetailsHtml(submitter)
