@@ -6,7 +6,7 @@
     const API_KEY = 'bfd_api_base';
     const PAGE_SIZE = 10;
     const DEFAULT_TITLE = 'BFD Browser | 我将闪电般空降 · 片段查看器';
-    const NOT_FOUND_MESSAGE = "Whatever you just tried to look for couldn't be found";
+    const NOT_FOUND_MESSAGE = '未找到你要查找的内容, 请检查输入的 ID 或链接是否正确.';
     const API_BASE_ERROR = 'API 地址无效. 请输入以 http:// 或 https:// 开头的服务器地址, 不能包含账号密码, 查询参数或片段; 只支持 ASCII 字母, 数字以及 . _ ~ : / % [ ] - 等安全字符.';
     const STATS_ERROR_MESSAGE = '部分平台统计暂时无法从 SponsorBlock API 获取.';
 
@@ -16,14 +16,14 @@
         ['outro', '鸣谢/结束画面'],
         ['interaction', '三连/互动提醒'],
         ['selfpromo', '无偿/自我推广'],
-        ['music_offtopic', '音乐:非音乐部分'],
+        ['music_offtopic', '音乐: 非音乐部分'],
         ['preview', '回顾/概要'],
         ['poi_highlight', '精彩时刻/重点'],
         ['filler', '离题闲聊/玩笑'],
         ['exclusive_access', '独家访问/抢先体验'],
         ['padding', '填充内容/前黑/后黑'],
         ['jumpscare', '惊吓片段'],
-        ['aigc', 'AIGC内容'],
+        ['aigc', 'AIGC 内容'],
     ];
     /* Group keys are UI/display entries only. The BiliFlashDrop API rejects the
        group key `aigc` and expects the subcategory IDs below instead. */
@@ -476,7 +476,7 @@
     }
 
     function showNotFoundPage() {
-        document.title = 'Not Found | BFD Browser';
+        document.title = '页面未找到 | BFD Browser';
         setApp(errorCardHtml({
             glyph: '404',
             label: '页面未找到',
@@ -493,7 +493,7 @@
         }
         const status = error instanceof ApiError && error.pageStatus ? String(error.pageStatus) : '503';
         const message = error instanceof ApiError ? error.message : '无法从 SponsorBlock API 获取数据: 无法连接 SponsorBlock API.';
-        document.title = 'Error | BFD Browser';
+        document.title = '请求出错 | BFD Browser';
         setApp(errorCardHtml({
             glyph: status,
             label: '请求未完成',
@@ -663,12 +663,12 @@
                 '<div class="section-head"><h2 class="section-title" id="home-search-title">快速检索</h2><span class="section-sub">按视频, 用户或片段 UUID 查找</span></div>' +
                 '<div id="searchMsg" role="alert"></div>' +
                 '<div class="search-toolbar">' +
-                    searchCardHtml('video', 'play', '视频 ID', 'videoid', '视频 ID / 小电视链接', 512) +
+                    searchCardHtml('video', 'play', '视频 ID', 'videoid', 'BV 号或小电视视频链接', 512) +
                     searchCardHtml('username', 'user', '用户名', 'username', '用户名', 64) +
                     searchCardHtml('userid', 'hash', '用户 ID', 'userid', '用户公开 ID', 128) +
                     searchCardHtml('uuid', 'tag', '片段 UUID', 'uuid', '片段 UUID', 128) +
                 '</div>' +
-                '<p class="search-note">本网站通过 SponsorBlock 兼容 API 按需获取数据, 支持按视频 ID, 用户名, 用户 ID 或片段 UUID 检索. 受 API 能力限制, 本站不提供全站最近片段列表.</p>' +
+                '<p class="search-note">本站通过 SponsorBlock 兼容 API 按需获取数据, 支持按视频 ID, 用户名, 用户 ID 或片段 UUID 检索. 受 API 限制, 不提供全站最近片段列表.</p>' +
             '</section>' +
             '<div id="overviewSlot"></div>' +
             '<section class="page-section glass glow-border home-guide">' +
@@ -676,7 +676,7 @@
                 '<div class="guide-grid">' +
                     '<div class="guide-step"><div class="guide-step-top"><span class="guide-num">01</span><h3>输入检索条件</h3></div><p>粘贴视频 ID 或小电视链接, 也可以输入用户名, 公开用户 ID 或片段 UUID.</p></div>' +
                     '<div class="guide-step"><div class="guide-step-top"><span class="guide-num">02</span><h3>浏览并筛选片段</h3></div><p>在视频页按类型, 操作, 票数与观看范围筛选, 查看每个片段的起止时间和状态.</p></div>' +
-                    '<div class="guide-step"><div class="guide-step-top"><span class="guide-num">03</span><h3>查看用户与详情</h3></div><p>进入用户页查看统计和最近提交, 或打开片段详情与 UUID 页面精确定位.</p></div>' +
+                    '<div class="guide-step"><div class="guide-step-top"><span class="guide-num">03</span><h3>查看用户与详情</h3></div><p>进入用户页查看统计和最近提交, 或打开片段 UUID 页查看详情.</p></div>' +
                 '</div>' +
             '</section>'
         );
@@ -996,7 +996,7 @@
     async function fetchSegmentPage(videoId, filters, page) {
         const errors = [];
         const ints = {};
-        [['minVotes', '投票下限'], ['maxVotes', '投票上限'], ['minViews', '观看下限'], ['maxViews', '观看上限']].forEach(function (pair) {
+        [['minVotes', '票数下限'], ['maxVotes', '票数上限'], ['minViews', '观看下限'], ['maxViews', '观看上限']].forEach(function (pair) {
             const text = asText(filters[pair[0]]).trim();
             if (!text) {
                 ints[pair[0]] = null;
@@ -1349,10 +1349,10 @@
         return '<div class="row layout-row"><div class="col-12 min-w-0"><div class="page-section glass glow-border">' +
             '<div class="section-head"><h2 class="section-title">用户统计</h2></div>' +
             '<div class="user-stats user-stats--zh">' +
-                '<div class="user-stat-tile"><div class="user-stat-label">有效提交</div><div class="user-stat-value">' + esc(asInt(info.segmentCount, 0)) + '</div></div>' +
-                '<div class="user-stat-tile"><div class="user-stat-label">被忽略/隐藏</div><div class="user-stat-value">' + esc(asInt(info.ignoredSegmentCount, 0)) + '</div></div>' +
-                '<div class="user-stat-tile"><div class="user-stat-label">有效观看</div><div class="user-stat-value">' + esc(asInt(info.viewCount, 0)) + '</div></div>' +
-                '<div class="user-stat-tile"><div class="user-stat-label">被忽略观看</div><div class="user-stat-value">' + esc(asInt(info.ignoredViewCount, 0)) + '</div></div>' +
+                '<div class="user-stat-tile"><div class="user-stat-label">总提交</div><div class="user-stat-value">' + esc(asInt(info.segmentCount, 0)) + '</div></div>' +
+                '<div class="user-stat-tile"><div class="user-stat-label">被隐藏</div><div class="user-stat-value">' + esc(asInt(info.ignoredSegmentCount, 0)) + '</div></div>' +
+                '<div class="user-stat-tile"><div class="user-stat-label">总跳过数</div><div class="user-stat-value">' + esc(asInt(info.viewCount, 0)) + '</div></div>' +
+                '<div class="user-stat-tile"><div class="user-stat-label">被隐藏跳过数</div><div class="user-stat-value">' + esc(asInt(info.ignoredViewCount, 0)) + '</div></div>' +
                 '<div class="user-stat-tile"><div class="user-stat-label">节省时间</div><div class="user-stat-value">' + esc(fmtFixed(info.minutesSaved, 1)) + ' 分钟</div></div>' +
                 '<div class="user-stat-tile"><div class="user-stat-label">声誉</div><div class="user-stat-value">' + esc(fmtFixed(info.reputation, 1)) + '</div></div>' +
                 '<div class="user-stat-tile"><div class="user-stat-label">生效警告</div><div class="user-stat-value">' + esc(asInt(info.warnings, 0)) + '</div></div>' +
@@ -1426,10 +1426,10 @@
         return '<div class="row layout-row"><div class="col-12 min-w-0"><div class="page-section glass glow-border">' +
             '<div class="section-head"><h2 class="section-title">最近提交的片段</h2><span class="section-sub">共 ' + items.length + ' 条</span></div>' +
             '<div class="table-container"><table class="table table-hover modern-table align-middle">' +
-                '<thead><tr><th scope="col">提交时间</th><th scope="col">视频</th><th scope="col">分类 / 操作</th><th scope="col">片段时间</th><th scope="col" class="text-end">被跳过</th><th scope="col">状态</th><th scope="col">操作</th></tr></thead>' +
+                '<thead><tr><th scope="col">提交时间</th><th scope="col">视频</th><th scope="col">分类 / 操作</th><th scope="col">片段时间</th><th scope="col" class="text-end">跳过次数</th><th scope="col">状态</th><th scope="col">操作</th></tr></thead>' +
                 '<tbody>' + rows + '</tbody>' +
             '</table></div>' +
-            '<div class="small text-muted mt-2">最多显示扩展 API 返回的最近 10 条提交记录, 不是完整历史.</div>' +
+            '<div class="small text-muted mt-2">最多显示 API 返回的最近 10 条提交记录, 非完整历史.</div>' +
         '</div></div></div>';
     }
 
@@ -1588,7 +1588,7 @@
                     (user.vip ? '<span title="该用户为 VIP">👑</span>' : '') +
                     (user.customName ? '<span class="match-name">' + esc(user.customName) + '</span>' : '') +
                 '</span>' +
-                '<span class="match-meta">有效提交 ' + esc(user.segmentCount) + ' · 有效观看 ' + esc(user.viewCount) + ' · 节省时间 ' + esc(fmtFixed(user.minutesSaved, 1)) + ' 分钟</span>' +
+                '<span class="match-meta">总提交 ' + esc(user.segmentCount) + ' · 总跳过数 ' + esc(user.viewCount) + ' · 节省时间 ' + esc(fmtFixed(user.minutesSaved, 1)) + ' 分钟</span>' +
             '</a>';
         }).join('');
         setApp(
@@ -1618,8 +1618,8 @@
                 (customName ? '<a href="' + esc(buildHash('username/' + encodeURIComponent(customName))) + '">' + esc(customName) + '</a>' : '—') +
                 (vip ? '<span title="该用户为 VIP" class="ms-1">👑</span>' : '') +
             '</div></div>' +
-            '<div class="user-stat-tile"><div class="user-stat-label">有效提交</div><div class="user-stat-value">' + esc(asInt(info.segmentCount, 0)) + '</div></div>' +
-            '<div class="user-stat-tile"><div class="user-stat-label">有效观看</div><div class="user-stat-value">' + esc(asInt(info.viewCount, 0)) + '</div></div>' +
+            '<div class="user-stat-tile"><div class="user-stat-label">总提交</div><div class="user-stat-value">' + esc(asInt(info.segmentCount, 0)) + '</div></div>' +
+            '<div class="user-stat-tile"><div class="user-stat-label">总跳过数</div><div class="user-stat-value">' + esc(asInt(info.viewCount, 0)) + '</div></div>' +
             '<div class="user-stat-tile"><div class="user-stat-label">节省时间</div><div class="user-stat-value">' + esc(fmtFixed(info.minutesSaved, 1)) + ' 分钟</div></div>' +
             '<div class="user-stat-tile"><div class="user-stat-label">用户 ID</div><div class="user-stat-value"><a href="' + esc(buildHash('user/' + encodeURIComponent(id))) + '">' + esc(id) + '</a></div></div>' +
         '</div>';
