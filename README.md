@@ -2,8 +2,6 @@
 
 基于 Django 的 SponsorBlock 兼容 API Web 查询界面, 用于查询小电视视频赞助片段, 用户统计与片段 UUID 详情. 纯 API 按需查询, 无本地数据库, 不依赖 PostgreSQL 或 Redis.
 
-> **提示**: 本站不内置默认 API, 首次访问会跳转 `/settings/api/` 要求填写兼容 API 地址 (或通过 `BSB_API_BASE_URL` 统一配置). 社区扩展 [BilibiliSponsorBlock/plugin](https://github.com/BilibiliSponsorBlock/plugin) 文档曾列出 `https://bsb.prts.cc/api` 与镜像 `https://bsb.mugendaimewtype.com/api` (仅供参考, 站点不会自动使用); 旧实例 `bsbsb.top` 已于 2026-12-04 停止服务.
-
 ## 功能与技术栈
 
 - **页面**: 首页 (概览统计与检索), 视频页 (播放器, 锁定分类, 多条件筛选与分页), 片段 UUID 页, 用户 ID 页 (统计, 分布与最多 10 条最近提交), 用户名精确搜索页, API 设置页 (`/settings/api/`).
