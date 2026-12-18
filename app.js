@@ -1635,6 +1635,578 @@
     /* User page                                                           */
     /* ------------------------------------------------------------------ */
 
+    function trimFixed(value, digits) {
+        return value.toFixed(digits).replace(/\.?0+$/, '');
+    }
+
+    function fmtSavedMs(value) {
+        const ms = Math.max(0, asInt(value, 0));
+        if (ms < 1000) return '0 秒';
+        if (ms < 60000) return Math.round(ms / 1000) + ' 秒';
+        if (ms < 3600000) return trimFixed(ms / 60000, 1) + ' 分钟';
+        if (ms < 86400000) return trimFixed(ms / 3600000, 1) + ' 小时';
+        return trimFixed(ms / 86400000, 2) + ' 天';
+    }
+
+    function pad2(value) {
+        return String(value).padStart(2, '0');
+    }
+
+    function parseDateOnly(value) {
+        const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(asText(value));
+        if (!match) return null;
+        const year = Number(match[1]);
+        const month = Number(match[2]);
+        const day = Number(match[3]);
+        const date = new Date(Date.UTC(year, month - 1, day));
+        if (date.getUTCFullYear() !== year || date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day) return null;
+        return date;
+    }
+
+    function isoDateUtc(date) {
+        return date.getUTCFullYear() + '-' + pad2(date.getUTCMonth() + 1) + '-' + pad2(date.getUTCDate());
+    }
+
+    function fmtGeneratedAt(value) {
+        const ms = Date.parse(asText(value));
+        if (!Number.isFinite(ms)) return '';
+        const date = new Date(ms + 8 * 3600 * 1000);
+        return date.getUTCFullYear() + '-' + pad2(date.getUTCMonth() + 1) + '-' + pad2(date.getUTCDate()) + ' ' +
+            pad2(date.getUTCHours()) + ':' + pad2(date.getUTCMinutes());
+    }
+
+    function parseContributionImpact(rawImpact) {
+        const byDate = {};
+        const ordered = [];
+        if (!Array.isArray(rawImpact)) return { byDate: byDate, ordered: ordered };
+        rawImpact.forEach(function (raw) {
+            if (!raw || typeof raw !== 'object') return;
+            const date = asText(raw.date);
+            if (!parseDateOnly(date)) return;
+            const status = asText(raw.status).toLowerCase();
+            if (['complete', 'partial', 'unavailable'].indexOf(status) < 0) return;
+            const entry = { date: date, status: status, skips: null, savedMs: null };
+            if (status === 'complete' || status === 'partial') {
+                if (raw.skips !== null && raw.skips !== undefined) entry.skips = Math.max(0, asInt(raw.skips, 0));
+                if (raw.savedMs !== null && raw.savedMs !== undefined) entry.savedMs = Math.max(0, asInt(raw.savedMs, 0));
+                if (entry.skips === null && entry.savedMs === null) entry.status = 'unavailable';
+            }
+            byDate[date] = entry;
+            ordered.push(entry);
+        });
+        ordered.sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : 0; });
+        return { byDate: byDate, ordered: ordered };
+    }
+
+    function contributionImpactText(entry) {
+        if (!entry || (entry.status !== 'complete' && entry.status !== 'partial')) return '';
+        const parts = [];
+        if (entry.skips !== null && entry.skips !== undefined) parts.push('当天全部片段被跳过 ' + fmtNumber(entry.skips) + ' 次');
+        if (entry.savedMs !== null && entry.savedMs !== undefined) parts.push('节省 ' + fmtSavedMs(entry.savedMs));
+        if (!parts.length) return '';
+        return parts.join(' · ') + (entry.status === 'partial' ? ' (今日截至当前)' : '');
+    }
+
+    function parseTopSegments(raw) {
+        const result = { bySkips: [], bySavedMs: [] };
+        if (!raw || typeof raw !== 'object') return result;
+        ['bySkips', 'bySavedMs'].forEach(function (key) {
+            if (!Array.isArray(raw[key])) return;
+            raw[key].slice(0, 10).forEach(function (item) {
+                if (!item || typeof item !== 'object') return;
+                const uuid = asText(item.uuid || item.UUID);
+                const videoId = asText(item.videoID);
+                if (!uuid || !videoId || videoId.indexOf('/') >= 0) return;
+                const part = asInt(item.part, 0);
+                result[key].push({
+                    uuid: uuid,
+                    videoID: videoId,
+                    title: asText(item.title),
+                    part: part > 0 ? part : null,
+                    startTime: asFloat(item.startTime),
+                    endTime: asFloat(item.endTime),
+                    category: asText(item.category),
+                    skips: Math.max(0, asInt(item.skips, 0)),
+                    savedMs: Math.max(0, asInt(item.savedMs, 0)),
+                });
+            });
+        });
+        return result;
+    }
+
+    function contributionTopHasData(raw) {
+        return Boolean(raw && typeof raw === 'object' &&
+            (Array.isArray(raw.bySkips) || Array.isArray(raw.bySavedMs)));
+    }
+
+    function parseContributionView(raw) {
+        if (!raw || typeof raw !== 'object') return null;
+        const today = asText(raw.today);
+        let todayDate = parseDateOnly(today);
+        const detailStart = asText(raw.detailStart);
+        const generatedDisplay = fmtGeneratedAt(raw.generatedAt);
+        const todaySubmissions = Math.max(0, asInt(raw.todaySubmissions, 0));
+        const impact = parseContributionImpact(raw.impact);
+        const todayImpactRaw = today ? impact.byDate[today] : null;
+        const todayImpact = todayImpactRaw && (todayImpactRaw.status === 'complete' || todayImpactRaw.status === 'partial') ? todayImpactRaw : null;
+
+        const overviewTiles = [];
+        if (raw.lifetime && typeof raw.lifetime === 'object') {
+            const lifetime = {
+                submissions: Math.max(0, asInt(raw.lifetime.submissions, 0)),
+                skipSegments: Math.max(0, asInt(raw.lifetime.skipSegments, 0)),
+                usedSegments: Math.max(0, asInt(raw.lifetime.usedSegments, 0)),
+                skips: Math.max(0, asInt(raw.lifetime.skips, 0)),
+                savedMs: Math.max(0, asInt(raw.lifetime.savedMs, 0)),
+                positiveSegments: Math.max(0, asInt(raw.lifetime.positiveSegments, 0)),
+            };
+            let submitHint = '';
+            if (todaySubmissions > 0) submitHint = '今日 +' + fmtNumber(todaySubmissions) + ' 个片段';
+            else if (lifetime.skipSegments > 0) submitHint = fmtNumber(lifetime.usedSegments) + ' / ' + fmtNumber(lifetime.skipSegments) + ' 个跳过片段被使用';
+            overviewTiles.push({ label: '累计提交', value: fmtNumber(lifetime.submissions) + ' 个片段', hint: submitHint });
+            overviewTiles.push({
+                label: '累计节省',
+                value: fmtSavedMs(lifetime.savedMs),
+                hint: todayImpact && todayImpact.savedMs !== null && todayImpact.savedMs > 0 ? '今日 +' + fmtSavedMs(todayImpact.savedMs) : '',
+            });
+            overviewTiles.push({
+                label: '累计被跳过',
+                value: fmtNumber(lifetime.skips) + ' 次',
+                hint: todayImpact && todayImpact.skips !== null && todayImpact.skips > 0 ? '今日 +' + fmtNumber(todayImpact.skips) + ' 次' : '',
+            });
+            overviewTiles.push({
+                label: '获得好评',
+                value: fmtNumber(lifetime.positiveSegments) + ' 个片段',
+                hint: lifetime.skipSegments > 0 ? fmtNumber(lifetime.usedSegments) + ' / ' + fmtNumber(lifetime.skipSegments) + ' 个跳过片段被使用' : '',
+            });
+        }
+
+        const top = parseTopSegments(raw.topSegments);
+        const historicalTop = parseTopSegments(raw.historicalTopSegments);
+        const hasTop = contributionTopHasData(raw.topSegments) || contributionTopHasData(raw.historicalTopSegments);
+
+        let year = asInt(raw.year, 0);
+        if (!(year >= 2000 && year <= 2100)) {
+            const years = [];
+            if (Array.isArray(raw.submissions)) {
+                raw.submissions.forEach(function (item) {
+                    const parsed = item && typeof item === 'object' ? parseDateOnly(item.date) : null;
+                    if (parsed) years.push(parsed.getUTCFullYear());
+                });
+            }
+            if (!years.length && todayDate) years.push(todayDate.getUTCFullYear());
+            year = years.length ? Math.max.apply(null, years) : 0;
+        }
+        let calendar = null;
+        if (Array.isArray(raw.submissions) && year >= 2000 && year <= 2100) {
+            const countMap = {};
+            raw.submissions.forEach(function (item) {
+                if (!item || typeof item !== 'object') return;
+                const date = asText(item.date);
+                if (!parseDateOnly(date)) return;
+                countMap[date] = (countMap[date] || 0) + Math.max(0, asInt(item.count, 0));
+            });
+            if (!todayDate) {
+                const knownDates = Object.keys(countMap).sort();
+                todayDate = knownDates.length ? parseDateOnly(knownDates[knownDates.length - 1]) : null;
+            }
+            if (!todayDate) todayDate = new Date(Date.UTC(year, 11, 31));
+            const todayText = today || isoDateUtc(todayDate);
+            const firstDay = new Date(Date.UTC(year, 0, 1));
+            const lastDay = new Date(Date.UTC(year, 11, 31));
+            const offset = (firstDay.getUTCDay() + 6) % 7;
+            const cells = [];
+            for (let i = 0; i < offset; i += 1) cells.push(null);
+            let total = 0;
+            let activeDays = 0;
+            let selectedDate = '';
+            let selectedDetail = '';
+            for (let time = firstDay.getTime(); time <= lastDay.getTime(); time += 86400000) {
+                const day = new Date(time);
+                const date = isoDateUtc(day);
+                const count = countMap[date] || 0;
+                if (count > 0) {
+                    total += count;
+                    activeDays += 1;
+                }
+                const isFuture = time > todayDate.getTime();
+                const isToday = time === todayDate.getTime();
+                const level = count <= 0 ? 0 : count <= 2 ? 1 : count <= 5 ? 2 : count <= 9 ? 3 : 4;
+                const impactText = contributionImpactText(impact.byDate[date]);
+                let tooltip;
+                let detail;
+                if (isFuture) {
+                    tooltip = date + ': 未来日期';
+                    detail = date + ' · 尚未到来';
+                } else {
+                    const base = date + ': 提交 ' + fmtNumber(count) + ' 个片段';
+                    const detailBase = date + ' · 提交 ' + fmtNumber(count) + ' 个片段';
+                    tooltip = impactText ? base + ' · ' + impactText : base;
+                    detail = impactText ? detailBase + ' · ' + impactText : detailBase;
+                }
+                cells.push({
+                    date: date,
+                    count: count,
+                    level: level,
+                    isFuture: isFuture,
+                    isToday: isToday,
+                    tooltip: tooltip,
+                    detail: detail,
+                });
+                if (isToday || (time === lastDay.getTime() && !selectedDetail && year < todayDate.getUTCFullYear())) {
+                    selectedDate = date;
+                    selectedDetail = detail;
+                }
+            }
+            while (cells.length % 7) cells.push(null);
+            const weeks = [];
+            for (let i = 0; i < cells.length; i += 7) weeks.push(cells.slice(i, i + 7));
+            const monthLabels = weeks.map(function (week) {
+                for (let i = 0; i < week.length; i += 1) {
+                    if (week[i] && week[i].date.slice(8) === '01') return String(Number(week[i].date.slice(5, 7))) + '月';
+                }
+                return '';
+            });
+            if (!selectedDetail) {
+                for (let w = weeks.length - 1; w >= 0 && !selectedDetail; w -= 1) {
+                    for (let i = weeks[w].length - 1; i >= 0; i -= 1) {
+                        const cell = weeks[w][i];
+                        if (cell && !cell.isFuture) {
+                            selectedDate = cell.date;
+                            selectedDetail = cell.detail;
+                            break;
+                        }
+                    }
+                }
+            }
+            calendar = {
+                year: year,
+                weeks: weeks,
+                monthLabels: monthLabels,
+                total: total,
+                activeDays: activeDays,
+                selectedDate: selectedDate,
+                selectedDetail: selectedDetail,
+            };
+        }
+
+        let categoryTitle = '';
+        let categoryRange = '';
+        const categories = [];
+        if (Array.isArray(raw.categories)) {
+            const merged = {};
+            raw.categories.forEach(function (item) {
+                if (!item || typeof item !== 'object') return;
+                const rawKey = asText(item.category);
+                if (!rawKey) return;
+                const key = normalizeCategoryKey(rawKey);
+                const savedMs = Math.max(0, asInt(item.savedMs, 0));
+                const skips = Math.max(0, asInt(item.skips, 0));
+                if (!savedMs && !skips) return;
+                if (!merged[key]) merged[key] = { savedMs: 0, skips: 0 };
+                merged[key].savedMs += savedMs;
+                merged[key].skips += skips;
+            });
+            const keys = Object.keys(merged);
+            if (keys.length) {
+                const maxSaved = Math.max.apply(null, keys.map(function (key) { return merged[key].savedMs; }));
+                keys.forEach(function (key) {
+                    const row = merged[key];
+                    let widthPct = 0;
+                    if (maxSaved > 0 && row.savedMs > 0) widthPct = Math.max(4, Math.round(row.savedMs / maxSaved * 100));
+                    categories.push({
+                        key: key,
+                        label: categoryLabel(key),
+                        savedMs: row.savedMs,
+                        savedDisplay: fmtSavedMs(row.savedMs),
+                        skips: row.skips,
+                        skipsDisplay: fmtNumber(row.skips),
+                        widthPct: widthPct,
+                    });
+                });
+                categories.sort(function (a, b) {
+                    return (b.savedMs - a.savedMs) || (b.skips - a.skips) || a.label.localeCompare(b.label);
+                });
+                categoryTitle = '近期分类贡献';
+                const startDate = parseDateOnly(detailStart);
+                const endDate = parseDateOnly(today);
+                if (startDate && endDate && startDate.getTime() <= endDate.getTime()) {
+                    categoryRange = detailStart === today ? detailStart : detailStart + ' 至 ' + today;
+                    if (Math.round((endDate.getTime() - startDate.getTime()) / 86400000) + 1 === 7) categoryTitle = '近 7 日分类贡献';
+                }
+            }
+        }
+
+        const trendBars = [];
+        let trendStart = '';
+        let trendEnd = '';
+        let trendTotalSaved = '';
+        let trendTotalSkips = 0;
+        let trendHasData = false;
+        if (impact.ordered.length) {
+            let maxSaved = 0;
+            impact.ordered.forEach(function (entry) {
+                if ((entry.status === 'complete' || entry.status === 'partial') && entry.savedMs !== null && entry.savedMs > maxSaved) {
+                    maxSaved = entry.savedMs;
+                }
+            });
+            let totalSaved = 0;
+            impact.ordered.forEach(function (entry) {
+                const available = entry.status === 'complete' || entry.status === 'partial';
+                const savedMs = available ? entry.savedMs : null;
+                const skips = available ? entry.skips : null;
+                let heightPct = 5;
+                let tooltip;
+                if (savedMs !== null) {
+                    totalSaved += savedMs;
+                    if (savedMs > 0 && maxSaved > 0) heightPct = Math.max(8, Math.round(savedMs / maxSaved * 100));
+                    trendHasData = true;
+                    const parts = ['节省 ' + fmtSavedMs(savedMs)];
+                    if (skips !== null) parts.push('被跳过 ' + fmtNumber(skips) + ' 次');
+                    tooltip = entry.date + ': ' + parts.join(' · ') + (entry.status === 'partial' ? ' (今日截至当前)' : '');
+                } else {
+                    tooltip = entry.date + ': 暂无数据';
+                }
+                if (skips !== null) trendTotalSkips += skips;
+                trendBars.push({
+                    date: entry.date,
+                    heightPct: heightPct,
+                    hasData: savedMs !== null,
+                    tooltip: tooltip,
+                    isToday: entry.date === today,
+                });
+            });
+            trendStart = trendBars[0].date;
+            trendEnd = trendBars[trendBars.length - 1].date;
+            trendTotalSaved = trendHasData ? fmtSavedMs(totalSaved) : '';
+        }
+
+        const hasSections = overviewTiles.length > 0 || hasTop || Boolean(calendar) || categories.length > 0 || trendBars.length > 0;
+        if (!hasSections) return null;
+        const notes = [];
+        if (detailStart && today) notes.push('近期排行与分类统计自 ' + detailStart + '.');
+        if (asText(raw.submissionBasis) === 'existing_segments') notes.push('提交按现有片段统计.');
+        if (generatedDisplay) notes.push('数据更新于 ' + generatedDisplay + ' (Asia/Shanghai).');
+        return {
+            overviewTiles: overviewTiles,
+            top: top,
+            historicalTop: historicalTop,
+            hasTop: hasTop,
+            calendar: calendar,
+            categoryTitle: categoryTitle,
+            categoryRange: categoryRange,
+            categories: categories,
+            trend: {
+                bars: trendBars,
+                start: trendStart,
+                end: trendEnd,
+                totalSaved: trendTotalSaved,
+                totalSkips: trendTotalSkips,
+                hasData: trendHasData,
+            },
+            footnote: '贡献数据来自 contributionStats.' + (notes.length ? ' ' + notes.join(' ') : ''),
+        };
+    }
+
+    function contributionOverviewHtml(view) {
+        if (!view.overviewTiles.length) return '';
+        const tiles = view.overviewTiles.map(function (tile) {
+            return '<div class="user-stat-tile"><div class="user-stat-label">' + esc(tile.label) + '</div>' +
+                '<div class="user-stat-value">' + esc(tile.value) + '</div>' +
+                (tile.hint ? '<div class="user-stat-hint">' + esc(tile.hint) + '</div>' : '') + '</div>';
+        }).join('');
+        return '<div class="row layout-row"><div class="col-12 min-w-0"><div class="page-section glass glow-border">' +
+            '<div class="section-head"><h2 class="section-title">贡献概览</h2><span class="section-sub">累计贡献与今日数据</span></div>' +
+            '<div class="user-stats user-stats--zh">' + tiles + '</div></div></div></div>';
+    }
+
+    function topSegmentsContentHtml(view, range, sort) {
+        const source = range === 'lifetime' ? view.historicalTop : view.top;
+        const list = source && Array.isArray(source[sort]) ? source[sort] : [];
+        if (!list.length) {
+            return '<div class="empty-state">' + (range === 'lifetime' ? '还没有片段收获.' : '近 7 日暂无片段收获.') + '</div>';
+        }
+        const rows = list.map(function (segment, index) {
+            const title = asText(segment.title);
+            const videoCell = isLinkableVideoId(segment.videoID)
+                ? '<a href="' + esc(buildHash('video/' + encodeURIComponent(segment.videoID))) + '">' + esc(segment.videoID) + '</a>'
+                : '<span>' + esc(segment.videoID) + '</span>';
+            const meta = (segment.part ? 'P' + segment.part + ' · ' : '') +
+                fmtTimecode(segment.startTime) + '–' + fmtTimecode(segment.endTime) + ' · ' + categoryLabel(segment.category);
+            return '<tr>' +
+                '<td class="text-nowrap top-rank">#' + (index + 1) + '</td>' +
+                '<td class="submission-video">' + videoCell +
+                    (title ? '<div class="submission-title" title="' + esc(title) + '">' + esc(title) + '</div>' : '') +
+                    '<div class="top-segment-meta">' + esc(meta) + '</div></td>' +
+                '<td class="text-nowrap text-end">' + esc(fmtNumber(segment.skips)) + '</td>' +
+                '<td class="text-nowrap text-end">' + esc(fmtSavedMs(segment.savedMs)) + '</td>' +
+                '<td class="text-nowrap"><div class="submission-actions">' +
+                    '<button type="button" class="clip" data-value="' + esc(segment.uuid) + '" title="复制片段 UUID" aria-label="复制片段 UUID">' + icon('copy') + '</button>' +
+                    '<a href="' + esc(buildHash('uuid/' + encodeURIComponent(segment.uuid))) + '" class="cell-link" title="查看片段详情" aria-label="查看片段详情">' + icon('external') + '</a>' +
+                '</div></td></tr>';
+        }).join('');
+        return '<div class="table-container"><div class="table-responsive" tabindex="0"><table class="table table-hover modern-table align-middle top-segments-table">' +
+            '<thead><tr><th scope="col">排名</th><th scope="col">片段</th><th scope="col" class="text-end">被跳过</th><th scope="col" class="text-end">节省时长</th><th scope="col">操作</th></tr></thead>' +
+            '<tbody>' + rows + '</tbody></table></div></div>' +
+            '<div class="small text-muted mt-2">最多显示 10 条; 累计排行来自 historicalTopSegments, 近 7 日排行来自 topSegments.</div>' +
+            '<div class="small text-muted mt-1 d-md-none">左右滑动表格查看完整列.</div>';
+    }
+
+    function contributionTopHtml(view) {
+        if (!view.hasTop) return '';
+        return '<div class="row layout-row"><div class="col-12 min-w-0"><div class="page-section glass glow-border" id="topSegmentsSection">' +
+            '<div class="section-head"><div><h2 class="section-title">贡献前 10 片段</h2><div class="section-sub" id="topSegmentsMeta">累计 · 按跳过次数排序</div></div>' +
+            '<div class="top-segment-controls">' +
+                '<span class="top-segment-control-label">范围</span>' +
+                '<button type="button" class="btn btn-sm btn-primary" data-top-range="lifetime" aria-pressed="true">累计</button>' +
+                '<button type="button" class="btn btn-sm btn-secondary" data-top-range="week" aria-pressed="false">近 7 日</button>' +
+                '<span class="top-segment-control-label">排序</span>' +
+                '<button type="button" class="btn btn-sm btn-primary" data-top-sort="bySkips" aria-pressed="true">跳过次数</button>' +
+                '<button type="button" class="btn btn-sm btn-secondary" data-top-sort="bySavedMs" aria-pressed="false">节省时长</button>' +
+            '</div></div>' +
+            '<div id="topSegmentsArea">' + topSegmentsContentHtml(view, 'lifetime', 'bySkips') + '</div>' +
+        '</div></div></div>';
+    }
+
+    function bindTopSegments(view) {
+        const section = document.getElementById('topSegmentsSection');
+        if (!section) return;
+        const meta = document.getElementById('topSegmentsMeta');
+        const area = document.getElementById('topSegmentsArea');
+        const state = { range: 'lifetime', sort: 'bySkips' };
+        function paint() {
+            section.querySelectorAll('[data-top-range]').forEach(function (button) {
+                const active = button.getAttribute('data-top-range') === state.range;
+                button.classList.toggle('btn-primary', active);
+                button.classList.toggle('btn-secondary', !active);
+                button.setAttribute('aria-pressed', active ? 'true' : 'false');
+            });
+            section.querySelectorAll('[data-top-sort]').forEach(function (button) {
+                const active = button.getAttribute('data-top-sort') === state.sort;
+                button.classList.toggle('btn-primary', active);
+                button.classList.toggle('btn-secondary', !active);
+                button.setAttribute('aria-pressed', active ? 'true' : 'false');
+            });
+            if (meta) meta.textContent = (state.range === 'lifetime' ? '累计' : '近 7 日') + ' · 按' + (state.sort === 'bySkips' ? '跳过次数' : '节省时长') + '排序';
+            if (area) area.innerHTML = topSegmentsContentHtml(view, state.range, state.sort);
+        }
+        section.querySelectorAll('[data-top-range]').forEach(function (button) {
+            button.addEventListener('click', function () {
+                state.range = button.getAttribute('data-top-range');
+                paint();
+            });
+        });
+        section.querySelectorAll('[data-top-sort]').forEach(function (button) {
+            button.addEventListener('click', function () {
+                state.sort = button.getAttribute('data-top-sort');
+                paint();
+            });
+        });
+    }
+
+    function contributionCalendarHtml(calendar) {
+        if (!calendar || !calendar.weeks.length) return '';
+        const monthSpans = calendar.monthLabels.map(function (label) { return '<span>' + esc(label) + '</span>'; }).join('');
+        const weekdays = '<span>一</span><span>二</span><span>三</span><span>四</span><span>五</span><span>六</span><span>日</span>';
+        const cells = calendar.weeks.map(function (week) {
+            return week.map(function (day) {
+                if (!day) return '<span class="calendar-day calendar-day--blank" aria-hidden="true"></span>';
+                let cls = 'calendar-day level-' + day.level;
+                if (day.isToday) cls += ' is-today';
+                if (day.isFuture) cls += ' is-future';
+                if (day.date === calendar.selectedDate) cls += ' is-selected';
+                return '<button type="button" class="' + cls + '"' + (day.isFuture ? ' disabled' : '') +
+                    ' data-calendar-day data-date="' + esc(day.date) + '" data-detail="' + esc(day.detail) + '"' +
+                    ' title="' + esc(day.tooltip) + '" aria-label="' + esc(day.tooltip) + '" aria-pressed="' + (day.date === calendar.selectedDate ? 'true' : 'false') + '"></button>';
+            }).join('');
+        }).join('');
+        return '<div class="row layout-row"><div class="col-12 min-w-0"><div class="page-section glass glow-border" id="contributionCalendarSection">' +
+            '<div class="section-head"><div><h2 class="section-title">提交日历</h2><div class="section-sub">' + esc(calendar.year) + ' 年 · 共 ' + esc(calendar.total) + ' 个片段 · 活跃 ' + esc(calendar.activeDays) + ' 天</div></div></div>' +
+            '<div class="calendar-scroll"><div class="calendar-inner" style="--calendar-weeks: ' + calendar.weeks.length + ';"><div class="calendar-months" aria-hidden="true">' + monthSpans + '</div>' +
+            '<div class="calendar-body"><div class="calendar-weekdays" aria-hidden="true">' + weekdays + '</div>' +
+            '<div class="calendar-grid" role="group" aria-label="' + esc(calendar.year) + ' 年提交日历">' + cells + '</div></div></div></div>' +
+            '<div class="calendar-footer"><div class="calendar-detail" id="calendarDetail" aria-live="polite" title="' + esc(calendar.selectedDetail) + '">' + esc(calendar.selectedDetail) + '</div>' +
+            '<div class="calendar-legend" aria-hidden="true"><span>少</span><i class="calendar-swatch level-0"></i><i class="calendar-swatch level-1"></i><i class="calendar-swatch level-2"></i><i class="calendar-swatch level-3"></i><i class="calendar-swatch level-4"></i><span>多</span></div></div>' +
+            '<div class="small text-muted mt-2 d-md-none">左右滑动日历查看全年.</div>' +
+        '</div></div></div>';
+    }
+
+    function bindCalendarEvents() {
+        const detail = document.getElementById('calendarDetail');
+        if (!detail) return;
+        const days = Array.prototype.slice.call(document.querySelectorAll('.calendar-day[data-calendar-day]'));
+        function select(day) {
+            if (day.classList.contains('is-selected')) return;
+            days.forEach(function (item) {
+                item.classList.remove('is-selected');
+                item.setAttribute('aria-pressed', 'false');
+            });
+            day.classList.add('is-selected');
+            day.setAttribute('aria-pressed', 'true');
+            const nextDetail = day.getAttribute('data-detail') || '';
+            detail.textContent = nextDetail;
+            detail.title = nextDetail;
+        }
+        days.forEach(function (day) {
+            day.addEventListener('click', function () { select(day); });
+            day.addEventListener('focus', function () { select(day); });
+        });
+    }
+
+    function contributionCategoriesHtml(view) {
+        if (!view.categories.length) return '';
+        const rows = view.categories.map(function (row) {
+            return '<div class="contribution-category-row"><div class="contribution-category-head"><span>' + esc(row.label) + '</span>' +
+                '<span class="contribution-category-values">' + esc(row.savedDisplay) + ' · 被跳过 ' + esc(row.skipsDisplay) + ' 次</span></div>' +
+                '<div class="contribution-category-bar" aria-hidden="true"><i style="width: ' + row.widthPct + '%"></i></div></div>';
+        }).join('');
+        return '<div class="col-12 ' + (view.trend.bars.length ? 'col-lg-5' : '') + ' min-w-0"><div class="page-section glass glow-border h-100">' +
+            '<div class="section-head"><div><h2 class="section-title">' + esc(view.categoryTitle) + '</h2>' +
+            (view.categoryRange ? '<div class="section-sub">' + esc(view.categoryRange) + ' · 按节省时长</div>' : '') +
+            '</div></div><div class="contribution-category-list">' + rows + '</div></div></div>';
+    }
+
+    function contributionTrendHtml(view) {
+        const trend = view.trend;
+        if (!trend.bars.length) return '';
+        const colClass = view.categories.length ? 'col-lg-7' : '';
+        const bars = trend.bars.map(function (bar) {
+            return '<i class="trend-bar' + (!bar.hasData ? ' is-empty' : '') + (bar.isToday ? ' is-today' : '') +
+                '" style="height: ' + bar.heightPct + '%" title="' + esc(bar.tooltip) + '"></i>';
+        }).join('');
+        const body = trend.hasData
+            ? '<div class="trend-chart"><div class="trend-bars" role="img" aria-label="近 90 天每日节省时长趋势, 合计节省 ' + esc(trend.totalSaved) + ', 被跳过 ' + esc(fmtNumber(trend.totalSkips)) + ' 次">' + bars + '</div>' +
+                '<div class="trend-axis"><span>' + esc(trend.start) + '</span><span>' + esc(trend.end) + '</span></div></div>' +
+                '<div class="small text-muted mt-2">柱高表示每日节省时长; 浅色柱为暂无数据日期.</div>'
+            : '<div class="empty-state">近 90 天暂无收获数据.</div>';
+        return '<div class="col-12 ' + colClass + ' min-w-0"><div class="page-section glass glow-border h-100">' +
+            '<div class="section-head"><div><h2 class="section-title">近 90 天收获趋势</h2>' +
+            (trend.hasData ? '<div class="section-sub">' + esc(trend.start) + ' 至 ' + esc(trend.end) + ' · 合计节省 ' + esc(trend.totalSaved) + ' · 被跳过 ' + esc(fmtNumber(trend.totalSkips)) + ' 次</div>' : '') +
+            '</div></div>' + body + '</div></div>';
+    }
+
+    function contributionSectionsHtml(view) {
+        if (!view) return '';
+        const parts = [];
+        const overview = contributionOverviewHtml(view);
+        if (overview) parts.push(overview);
+        const top = contributionTopHtml(view);
+        if (top) parts.push(top);
+        const calendar = contributionCalendarHtml(view.calendar);
+        if (calendar) parts.push(calendar);
+        const categories = contributionCategoriesHtml(view);
+        const trend = contributionTrendHtml(view);
+        if (categories || trend) parts.push('<div class="row layout-row">' + categories + trend + '</div>');
+        if (view.footnote) parts.push('<div class="small text-muted contribution-footnote">' + esc(view.footnote) + '</div>');
+        return parts.join('');
+    }
+
+    function bindContributionEvents(view) {
+        if (!view) return;
+        bindTopSegments(view);
+        bindCalendarEvents();
+    }
+
     function userStatsHtml(info) {
         return '<div class="row layout-row"><div class="col-12 min-w-0"><div class="page-section glass glow-border">' +
             '<div class="section-head"><h2 class="section-title">用户统计</h2></div>' +
@@ -1780,6 +2352,8 @@
         const contrib = results[1].status === 'fulfilled' && results[1].value && typeof results[1].value === 'object' ? results[1].value : null;
         const categoryRows = breakdownRows(stats && stats.categoryCount, CATEGORY_KEYS, categoryLabel, normalizeCategoryKey);
         const actionRows = breakdownRows(stats && stats.actionTypeCount, ACTION_KEYS, actionLabel);
+        const contribution = parseContributionView(contrib);
+        const contributionHtml = contributionSectionsHtml(contribution);
 
         let recentHtml = recentSubmissionsHtml(contrib);
         if (!recentHtml) {
@@ -1813,8 +2387,10 @@
             userStatsHtml(info) +
             breakdownHtml(categoryRows, actionRows) +
             warningsSectionHtml(info) +
+            contributionHtml +
             recentHtml
         );
+        bindContributionEvents(contribution);
     }
 
     /* ------------------------------------------------------------------ */

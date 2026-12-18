@@ -28,7 +28,7 @@ GitHub Pages 发布源为 `gh-pages` 分支根目录 (`/`), 推送本分支即�
 
 ## 文件说明
 
-- `index.html`, `styles.css`, `app.js`, `logo.png`: 页面外壳, 样式与原生 JS 应用 (含路由, API 请求与渲染; `aigc` 组键自动映射为 4 个 API 子类别)
+- `index.html`, `styles.css`, `app.js`, `logo.png`: 页面外壳, 样式与原生 JS 应用 (含路由, API 请求与渲染; `aigc` 组键自动映射为 4 个 API 子类别; 用户页消费 `contributionStats` 展示贡献概览, 贡献前 10 片段, 提交日历, 近期分类贡献与近 90 天收获趋势, 接口不可用时降级为旧版布局)
 - `404.html`: GitHub Pages 404 回退页 (使用 `/BFD-Browser/` 路径前缀, 改名或绑定自定义域名时需同步调整)
 - `vendor/`: 本地托管的 Bootstrap Dark 5 样式与主题脚本
 - `.nojekyll`, `COPYING`: 跳过 Jekyll 处理与 AGPL-3.0-or-later 许可证
