@@ -1750,31 +1750,22 @@
         const todayImpactRaw = today ? impact.byDate[today] : null;
         const todayImpact = todayImpactRaw && (todayImpactRaw.status === 'complete' || todayImpactRaw.status === 'partial') ? todayImpactRaw : null;
 
-        const overviewTiles = [];
+        const todaySubmissionsHint = todaySubmissions > 0 ? '今日 +' + fmtNumber(todaySubmissions) + ' 个片段' : '';
+        const todaySavedHint = todayImpact && todayImpact.savedMs !== null && todayImpact.savedMs > 0
+            ? '今日 +' + fmtSavedMs(todayImpact.savedMs)
+            : '';
+        const todaySkipsHint = todayImpact && todayImpact.skips !== null && todayImpact.skips > 0
+            ? '今日 +' + fmtNumber(todayImpact.skips) + ' 次'
+            : '';
+
+        const extraStatTiles = [];
         if (raw.lifetime && typeof raw.lifetime === 'object') {
             const lifetime = {
-                submissions: Math.max(0, asInt(raw.lifetime.submissions, 0)),
                 skipSegments: Math.max(0, asInt(raw.lifetime.skipSegments, 0)),
                 usedSegments: Math.max(0, asInt(raw.lifetime.usedSegments, 0)),
-                skips: Math.max(0, asInt(raw.lifetime.skips, 0)),
-                savedMs: Math.max(0, asInt(raw.lifetime.savedMs, 0)),
                 positiveSegments: Math.max(0, asInt(raw.lifetime.positiveSegments, 0)),
             };
-            let submitHint = '';
-            if (todaySubmissions > 0) submitHint = '今日 +' + fmtNumber(todaySubmissions) + ' 个片段';
-            else if (lifetime.skipSegments > 0) submitHint = fmtNumber(lifetime.usedSegments) + ' / ' + fmtNumber(lifetime.skipSegments) + ' 个跳过片段被使用';
-            overviewTiles.push({ label: '累计提交', value: fmtNumber(lifetime.submissions) + ' 个片段', hint: submitHint });
-            overviewTiles.push({
-                label: '累计节省',
-                value: fmtSavedMs(lifetime.savedMs),
-                hint: todayImpact && todayImpact.savedMs !== null && todayImpact.savedMs > 0 ? '今日 +' + fmtSavedMs(todayImpact.savedMs) : '',
-            });
-            overviewTiles.push({
-                label: '累计被跳过',
-                value: fmtNumber(lifetime.skips) + ' 次',
-                hint: todayImpact && todayImpact.skips !== null && todayImpact.skips > 0 ? '今日 +' + fmtNumber(todayImpact.skips) + ' 次' : '',
-            });
-            overviewTiles.push({
+            extraStatTiles.push({
                 label: '获得好评',
                 value: fmtNumber(lifetime.positiveSegments) + ' 个片段',
                 hint: lifetime.skipSegments > 0 ? fmtNumber(lifetime.usedSegments) + ' / ' + fmtNumber(lifetime.skipSegments) + ' 个跳过片段被使用' : '',
@@ -1981,14 +1972,19 @@
             trendTotalSaved = trendHasData ? fmtSavedMs(totalSaved) : '';
         }
 
-        const hasSections = overviewTiles.length > 0 || hasTop || Boolean(calendar) || categories.length > 0 || trendBars.length > 0;
-        if (!hasSections) return null;
+        const hasSections = hasTop || Boolean(calendar) || categories.length > 0 || trendBars.length > 0;
+        const hasAnyData = hasSections || extraStatTiles.length > 0 || Boolean(todaySubmissionsHint || todaySavedHint || todaySkipsHint);
+        if (!hasAnyData) return null;
         const notes = [];
         if (detailStart && today) notes.push('近期排行与分类统计自 ' + detailStart + '.');
         if (asText(raw.submissionBasis) === 'existing_segments') notes.push('提交按现有片段统计.');
         if (generatedDisplay) notes.push('数据更新于 ' + generatedDisplay + ' (Asia/Shanghai).');
         return {
-            overviewTiles: overviewTiles,
+            todaySubmissionsHint: todaySubmissionsHint,
+            todaySavedHint: todaySavedHint,
+            todaySkipsHint: todaySkipsHint,
+            extraStatTiles: extraStatTiles,
+            hasSections: hasSections,
             top: top,
             historicalTop: historicalTop,
             hasTop: hasTop,
@@ -2006,18 +2002,6 @@
             },
             footnote: '贡献数据来自 contributionStats.' + (notes.length ? ' ' + notes.join(' ') : ''),
         };
-    }
-
-    function contributionOverviewHtml(view) {
-        if (!view.overviewTiles.length) return '';
-        const tiles = view.overviewTiles.map(function (tile) {
-            return '<div class="user-stat-tile"><div class="user-stat-label">' + esc(tile.label) + '</div>' +
-                '<div class="user-stat-value">' + esc(tile.value) + '</div>' +
-                (tile.hint ? '<div class="user-stat-hint">' + esc(tile.hint) + '</div>' : '') + '</div>';
-        }).join('');
-        return '<div class="row layout-row"><div class="col-12 min-w-0"><div class="page-section glass glow-border">' +
-            '<div class="section-head"><h2 class="section-title">贡献概览</h2><span class="section-sub">累计贡献与今日数据</span></div>' +
-            '<div class="user-stats user-stats--zh">' + tiles + '</div></div></div></div>';
     }
 
     function topSegmentsContentHtml(view, range, sort) {
@@ -2188,15 +2172,15 @@
     function contributionSectionsHtml(view) {
         if (!view) return '';
         const parts = [];
-        const overview = contributionOverviewHtml(view);
-        if (overview) parts.push(overview);
-        const top = contributionTopHtml(view);
-        if (top) parts.push(top);
-        const calendar = contributionCalendarHtml(view.calendar);
-        if (calendar) parts.push(calendar);
-        const categories = contributionCategoriesHtml(view);
-        const trend = contributionTrendHtml(view);
-        if (categories || trend) parts.push('<div class="row layout-row">' + categories + trend + '</div>');
+        if (view.hasSections) {
+            const top = contributionTopHtml(view);
+            if (top) parts.push(top);
+            const calendar = contributionCalendarHtml(view.calendar);
+            if (calendar) parts.push(calendar);
+            const categories = contributionCategoriesHtml(view);
+            const trend = contributionTrendHtml(view);
+            if (categories || trend) parts.push('<div class="row layout-row">' + categories + trend + '</div>');
+        }
         if (view.footnote) parts.push('<div class="small text-muted contribution-footnote">' + esc(view.footnote) + '</div>');
         return parts.join('');
     }
@@ -2207,18 +2191,29 @@
         bindCalendarEvents();
     }
 
-    function userStatsHtml(info) {
+    function userStatsHtml(info, contribution) {
+        const subHint = contribution && contribution.todaySubmissionsHint ? '<div class="user-stat-hint">' + esc(contribution.todaySubmissionsHint) + '</div>' : '';
+        const skipsHint = contribution && contribution.todaySkipsHint ? '<div class="user-stat-hint">' + esc(contribution.todaySkipsHint) + '</div>' : '';
+        const savedHint = contribution && contribution.todaySavedHint ? '<div class="user-stat-hint">' + esc(contribution.todaySavedHint) + '</div>' : '';
+        const extraTiles = contribution && Array.isArray(contribution.extraStatTiles)
+            ? contribution.extraStatTiles.map(function (tile) {
+                return '<div class="user-stat-tile"><div class="user-stat-label">' + esc(tile.label) + '</div>' +
+                    '<div class="user-stat-value">' + esc(tile.value) + '</div>' +
+                    (tile.hint ? '<div class="user-stat-hint">' + esc(tile.hint) + '</div>' : '') + '</div>';
+            }).join('')
+            : '';
         return '<div class="row layout-row"><div class="col-12 min-w-0"><div class="page-section glass glow-border">' +
             '<div class="section-head"><h2 class="section-title">用户统计</h2></div>' +
             '<div class="user-stats user-stats--zh">' +
-                '<div class="user-stat-tile"><div class="user-stat-label">总提交</div><div class="user-stat-value">' + esc(asInt(info.segmentCount, 0)) + '</div></div>' +
+                '<div class="user-stat-tile"><div class="user-stat-label">总提交</div><div class="user-stat-value">' + esc(asInt(info.segmentCount, 0)) + '</div>' + subHint + '</div>' +
                 '<div class="user-stat-tile"><div class="user-stat-label">被隐藏</div><div class="user-stat-value">' + esc(asInt(info.ignoredSegmentCount, 0)) + '</div></div>' +
-                '<div class="user-stat-tile"><div class="user-stat-label">总跳过数</div><div class="user-stat-value">' + esc(asInt(info.viewCount, 0)) + '</div></div>' +
+                '<div class="user-stat-tile"><div class="user-stat-label">总跳过数</div><div class="user-stat-value">' + esc(asInt(info.viewCount, 0)) + '</div>' + skipsHint + '</div>' +
                 '<div class="user-stat-tile"><div class="user-stat-label">被隐藏跳过数</div><div class="user-stat-value">' + esc(asInt(info.ignoredViewCount, 0)) + '</div></div>' +
-                '<div class="user-stat-tile"><div class="user-stat-label">节省时间</div><div class="user-stat-value">' + esc(fmtFixed(info.minutesSaved, 1)) + ' 分钟</div></div>' +
+                '<div class="user-stat-tile"><div class="user-stat-label">节省时间</div><div class="user-stat-value">' + esc(fmtFixed(info.minutesSaved, 1)) + ' 分钟</div>' + savedHint + '</div>' +
                 '<div class="user-stat-tile"><div class="user-stat-label">声誉</div><div class="user-stat-value">' + esc(fmtFixed(info.reputation, 1)) + '</div></div>' +
                 '<div class="user-stat-tile"><div class="user-stat-label">生效警告</div><div class="user-stat-value">' + esc(asInt(info.warnings, 0)) + '</div></div>' +
                 '<div class="user-stat-tile"><div class="user-stat-label">VIP</div><div class="user-stat-value">' + (asInt(info.vip, 0) !== 0 ? '👑 是' : '否') + '</div></div>' +
+                extraTiles +
             '</div>' +
         '</div></div></div>';
     }
@@ -2384,7 +2379,7 @@
                         : '<span>—</span>') +
                 '</div></div>' +
             '</div>' +
-            userStatsHtml(info) +
+            userStatsHtml(info, contribution) +
             breakdownHtml(categoryRows, actionRows) +
             warningsSectionHtml(info) +
             contributionHtml +
