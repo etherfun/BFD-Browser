@@ -30,6 +30,7 @@
                 <div class="user-stat-tile">
                     <div class="user-stat-label">总提交</div>
                     <div class="user-stat-value">{{ user.segment_count }}</div>
+                    {% if user.contribution and user.contribution.today_submissions_hint %}<div class="user-stat-hint">{{ user.contribution.today_submissions_hint }}</div>{% endif %}
                 </div>
                 <div class="user-stat-tile">
                     <div class="user-stat-label">被隐藏</div>
@@ -38,6 +39,7 @@
                 <div class="user-stat-tile">
                     <div class="user-stat-label">总跳过数</div>
                     <div class="user-stat-value">{{ user.view_count }}</div>
+                    {% if user.contribution and user.contribution.today_skips_hint %}<div class="user-stat-hint">{{ user.contribution.today_skips_hint }}</div>{% endif %}
                 </div>
                 <div class="user-stat-tile">
                     <div class="user-stat-label">被隐藏跳过数</div>
@@ -46,6 +48,7 @@
                 <div class="user-stat-tile">
                     <div class="user-stat-label">节省时间</div>
                     <div class="user-stat-value">{{ user.minutes_saved|floatformat:1 }} 分钟</div>
+                    {% if user.contribution and user.contribution.today_saved_hint %}<div class="user-stat-hint">{{ user.contribution.today_saved_hint }}</div>{% endif %}
                 </div>
                 <div class="user-stat-tile">
                     <div class="user-stat-label">声誉</div>
@@ -59,6 +62,15 @@
                     <div class="user-stat-label">VIP</div>
                     <div class="user-stat-value">{% if user.vip %}👑 是{% else %}否{% endif %}</div>
                 </div>
+                {% if user.contribution and user.contribution.extra_stat_tiles %}
+                {% for tile in user.contribution.extra_stat_tiles %}
+                <div class="user-stat-tile">
+                    <div class="user-stat-label">{{ tile.label }}</div>
+                    <div class="user-stat-value">{{ tile.value }}</div>
+                    {% if tile.hint %}<div class="user-stat-hint">{{ tile.hint }}</div>{% endif %}
+                </div>
+                {% endfor %}
+                {% endif %}
             </div>
         </div>
     </div>
@@ -115,28 +127,6 @@
 {% endif %}
 
 {% if user.contribution and user.contribution.has_sections %}
-{% if user.contribution.overview_tiles %}
-<div class="row layout-row">
-    <div class="col-12 min-w-0">
-        <div class="page-section glass glow-border">
-            <div class="section-head">
-                <h2 class="section-title">贡献概览</h2>
-                <span class="section-sub">累计贡献与今日数据</span>
-            </div>
-            <div class="user-stats user-stats--zh">
-                {% for tile in user.contribution.overview_tiles %}
-                <div class="user-stat-tile">
-                    <div class="user-stat-label">{{ tile.label }}</div>
-                    <div class="user-stat-value">{{ tile.value }}</div>
-                    {% if tile.hint %}<div class="user-stat-hint">{{ tile.hint }}</div>{% endif %}
-                </div>
-                {% endfor %}
-            </div>
-        </div>
-    </div>
-</div>
-{% endif %}
-
 {% if user.contribution.has_top_segments %}
 <div class="row layout-row">
     <div class="col-12 min-w-0">
@@ -295,9 +285,9 @@
     {% endif %}
 </div>
 {% endif %}
-{% if user.contribution.footnote %}
-<div class="small text-muted contribution-footnote">{{ user.contribution.footnote }}</div>
 {% endif %}
+{% if user.contribution and user.contribution.footnote %}
+<div class="small text-muted contribution-footnote">{{ user.contribution.footnote }}</div>
 {% endif %}
 
 {% if user.recent_submissions %}

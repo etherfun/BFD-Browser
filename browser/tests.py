@@ -975,10 +975,10 @@ class ApiDataLayerTests(SimpleTestCase):
         self.assertIsNotNone(contribution)
         self.assertEqual(contribution.year, 2026)
         self.assertEqual(contribution.today, '2026-12-15')
-        self.assertEqual(contribution.overview_tiles, [
-            {'label': '累计提交', 'value': '100 个片段', 'hint': '今日 +2 个片段'},
-            {'label': '累计节省', 'value': '1.04 天', 'hint': '今日 +3 分钟'},
-            {'label': '累计被跳过', 'value': '1,234 次', 'hint': '今日 +20 次'},
+        self.assertEqual(contribution.today_submissions_hint, '今日 +2 个片段')
+        self.assertEqual(contribution.today_saved_hint, '今日 +3 分钟')
+        self.assertEqual(contribution.today_skips_hint, '今日 +20 次')
+        self.assertEqual(contribution.extra_stat_tiles, [
             {'label': '获得好评', 'value': '3 个片段', 'hint': '40 / 80 个跳过片段被使用'},
         ])
         self.assertTrue(contribution.has_top_segments)
@@ -1597,18 +1597,11 @@ class BrowserViewTests(SimpleTestCase):
 
         self.assertEqual(response.status_code, 200)
         for text in (
-            '贡献概览',
-            '累计贡献与今日数据',
-            '累计提交',
-            '100 个片段',
             '今日 +2 个片段',
-            '累计节省',
-            '1.04 天',
             '今日 +3 分钟',
-            '累计被跳过',
-            '1,234 次',
             '今日 +20 次',
             '获得好评',
+            '3 个片段',
             '40 / 80 个跳过片段被使用',
             '贡献前 10 片段',
             '累计 · 按跳过次数排序',
@@ -1635,6 +1628,10 @@ class BrowserViewTests(SimpleTestCase):
             '数据更新于 2026-12-15 13:00 (Asia/Shanghai).',
         ):
             self.assertContains(response, text)
+        self.assertNotContains(response, '贡献概览')
+        self.assertNotContains(response, '累计提交')
+        self.assertNotContains(response, '累计节省')
+        self.assertNotContains(response, '累计被跳过')
         self.assertContains(response, '?rankRange=week&amp;rankSort=bySkips')
         self.assertContains(response, '?rankRange=lifetime&amp;rankSort=bySavedMs')
         self.assertContains(response, 'href="/video/BV1lifeSkips1/"')

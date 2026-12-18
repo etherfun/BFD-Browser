@@ -537,43 +537,25 @@ def _build_contribution_stats(raw) -> ContributionStats | None:
     if today_impact and today_impact.get('status') not in ('complete', 'partial'):
         today_impact = None
 
-    overview_tiles: list[dict] = []
+    today_submissions_hint = f'今日 +{today_submissions:,} 个片段' if today_submissions > 0 else ''
+    today_saved_hint = ''
+    if today_impact and today_impact.get('saved_ms') is not None and today_impact['saved_ms'] > 0:
+        today_saved_hint = f'今日 +{format_saved_ms(today_impact["saved_ms"])}'
+    today_skips_hint = ''
+    if today_impact and today_impact.get('skips') is not None and today_impact['skips'] > 0:
+        today_skips_hint = f'今日 +{today_impact["skips"]:,} 次'
+
+    extra_stat_tiles: list[dict] = []
     lifetime_raw = raw.get('lifetime')
     if isinstance(lifetime_raw, dict):
         lifetime = {
             key: max(0, _as_int(lifetime_raw.get(key)))
-            for key in ('submissions', 'skipSegments', 'usedSegments', 'skips', 'savedMs', 'positiveSegments')
+            for key in ('skipSegments', 'usedSegments', 'positiveSegments')
         }
-        submit_hint = ''
-        if today_submissions > 0:
-            submit_hint = f'今日 +{today_submissions:,} 个片段'
-        elif lifetime['skipSegments'] > 0:
-            submit_hint = f'{lifetime["usedSegments"]:,} / {lifetime["skipSegments"]:,} 个跳过片段被使用'
-        overview_tiles.append({
-            'label': '累计提交',
-            'value': f'{lifetime["submissions"]:,} 个片段',
-            'hint': submit_hint,
-        })
-        saved_hint = ''
-        if today_impact and today_impact.get('saved_ms') is not None and today_impact['saved_ms'] > 0:
-            saved_hint = f'今日 +{format_saved_ms(today_impact["saved_ms"])}'
-        overview_tiles.append({
-            'label': '累计节省',
-            'value': format_saved_ms(lifetime['savedMs']),
-            'hint': saved_hint,
-        })
-        skips_hint = ''
-        if today_impact and today_impact.get('skips') is not None and today_impact['skips'] > 0:
-            skips_hint = f'今日 +{today_impact["skips"]:,} 次'
-        overview_tiles.append({
-            'label': '累计被跳过',
-            'value': f'{lifetime["skips"]:,} 次',
-            'hint': skips_hint,
-        })
         positive_hint = ''
         if lifetime['skipSegments'] > 0:
             positive_hint = f'{lifetime["usedSegments"]:,} / {lifetime["skipSegments"]:,} 个跳过片段被使用'
-        overview_tiles.append({
+        extra_stat_tiles.append({
             'label': '获得好评',
             'value': f'{lifetime["positiveSegments"]:,} 个片段',
             'hint': positive_hint,
@@ -627,7 +609,10 @@ def _build_contribution_stats(raw) -> ContributionStats | None:
         year=year,
         today=today,
         detail_start=detail_start,
-        overview_tiles=overview_tiles,
+        today_submissions_hint=today_submissions_hint,
+        today_saved_hint=today_saved_hint,
+        today_skips_hint=today_skips_hint,
+        extra_stat_tiles=extra_stat_tiles,
         top_segments=top_segments,
         historical_top_segments=historical_top_segments,
         calendar_weeks=calendar_weeks,
@@ -645,7 +630,7 @@ def _build_contribution_stats(raw) -> ContributionStats | None:
         trend_total_skips=trend_total_skips,
         trend_has_data=trend_has_data,
     )
-    if not stats.has_sections:
+    if not stats.has_any_data:
         return None
     notes: list[str] = []
     if detail_start and today:

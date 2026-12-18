@@ -352,7 +352,10 @@ class ContributionStats:
     year: int = 0
     today: str = ''
     detail_start: str = ''
-    overview_tiles: list[dict[str, Any]] = field(default_factory=list)
+    today_submissions_hint: str = ''
+    today_saved_hint: str = ''
+    today_skips_hint: str = ''
+    extra_stat_tiles: list[dict[str, Any]] = field(default_factory=list)
     top_segments: dict[str, list[TopSegment]] = field(default_factory=dict)
     historical_top_segments: dict[str, list[TopSegment]] = field(default_factory=dict)
     calendar_weeks: list[list[CalendarDay | None]] = field(default_factory=list)
@@ -378,11 +381,20 @@ class ContributionStats:
     @property
     def has_sections(self) -> bool:
         return bool(
-            self.overview_tiles
-            or self.has_top_segments
+            self.has_top_segments
             or self.calendar_weeks
             or self.category_contributions
             or self.trend_bars
+        )
+
+    @property
+    def has_any_data(self) -> bool:
+        return bool(
+            self.has_sections
+            or self.extra_stat_tiles
+            or self.today_submissions_hint
+            or self.today_saved_hint
+            or self.today_skips_hint
         )
 
 
