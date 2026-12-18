@@ -2379,16 +2379,19 @@
         }
         if (token !== currentToken) return;
 
-        setApp(
-            '<div class="page-section glass glow-border hero-section">' +
+        const heroSection = hasCustomName
+            ? '<div class="page-section glass glow-border hero-section">' +
+                '<div class="hero-label">用户名</div>' +
+                '<h1 class="hero-title">' + esc(rawName) + (isVip ? '<span class="ms-1" title="VIP">👑</span>' : '') + '</h1>' +
+                '<div class="hero-meta"><div class="hero-meta-item"><span class="hero-icon">' + icon('user') + '</span><span>用户 ID</span><span>' + esc(infoId) + '</span></div></div>' +
+              '</div>'
+            : '<div class="page-section glass glow-border hero-section">' +
                 '<div class="hero-label">用户 ID</div>' +
                 '<h1 class="hero-title">' + esc(infoId) + (isVip ? '<span class="ms-1" title="VIP">👑</span>' : '') + '</h1>' +
-                '<div class="hero-meta"><div class="hero-meta-item"><span class="hero-icon">' + icon('user') + '</span><span>用户名</span>' +
-                    (hasCustomName
-                        ? '<a href="' + esc(buildHash('username/' + encodeURIComponent(rawName))) + '">' + esc(rawName) + '</a>'
-                        : '<span>—</span>') +
-                '</div></div>' +
-            '</div>' +
+              '</div>';
+
+        setApp(
+            heroSection +
             userStatsHtml(info, contribution) +
             breakdownHtml(categoryRows, actionRows) +
             warningsSectionHtml(info) +
