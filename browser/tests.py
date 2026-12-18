@@ -38,9 +38,11 @@ from .filters import parse_search_filters
 from .records import (
     Segment,
     Submission,
+    TopSegment,
     User,
     compute_total_pages,
     format_duration,
+    format_saved_ms,
     format_submitted,
     format_timecode,
 )
@@ -198,6 +200,100 @@ def make_contribution_stats(recent_submissions=None):
         'year': 2026,
         'today': '2026-12-15',
         'recentSubmissions': recent_submissions,
+    }
+
+
+def make_top_segment(segment_uuid=UUID1, video_id=BVID, **overrides):
+    data = {
+        'uuid': segment_uuid,
+        'videoID': video_id,
+        'cid': '100',
+        'part': None,
+        'title': '',
+        'startTime': 10.0,
+        'endTime': 20.0,
+        'category': 'sponsor',
+        'skips': 5,
+        'savedMs': 60000,
+    }
+    data.update(overrides)
+    return data
+
+
+def make_extended_contribution_stats():
+    return {
+        'apiVersion': 1,
+        'publicUserID': USER1,
+        'userName': '测试用户',
+        'year': 2026,
+        'today': '2026-12-15',
+        'detailStart': '2026-12-09',
+        'generatedAt': '2026-12-15T05:00:00.000Z',
+        'timezone': 'Asia/Shanghai',
+        'submissionBasis': 'existing_segments',
+        'todaySubmissions': 2,
+        'lifetime': {
+            'submissions': 100,
+            'skipSegments': 80,
+            'usedSegments': 40,
+            'skips': 1234,
+            'savedMs': 90061000,
+            'positiveSegments': 3,
+        },
+        'recentSubmissions': [make_submission()],
+        'topSegments': {
+            'bySkips': [make_top_segment(
+                '33333333-3333-4333-8333-333333333333',
+                'BV1weekSkips1',
+                title='近 7 日跳过第一',
+                skips=9,
+                savedMs=60000,
+                category='aigc_voiceover',
+            )],
+            'bySavedMs': [make_top_segment(
+                '44444444-4444-4444-8444-444444444444',
+                'BV1weekSaved1',
+                title='近 7 日节省第一',
+                skips=2,
+                savedMs=3600000,
+                category='preview',
+            )],
+        },
+        'historicalTopSegments': {
+            'bySkips': [make_top_segment(
+                '55555555-5555-4555-8555-555555555555',
+                'BV1lifeSkips1',
+                title='累计跳过第一',
+                skips=814,
+                savedMs=9080573,
+                category='sponsor',
+                part=2,
+            )],
+            'bySavedMs': [make_top_segment(
+                '66666666-6666-4666-8666-666666666666',
+                'BV1lifeSaved1',
+                title='累计节省第一',
+                skips=32,
+                savedMs=18078465,
+                category='intro',
+            )],
+        },
+        'submissions': [
+            {'date': '2026-12-01', 'count': 1},
+            {'date': '2026-12-14', 'count': 3},
+            {'date': '2026-12-15', 'count': 2},
+        ],
+        'impact': [
+            {'date': '2026-12-13', 'savedMs': None, 'skips': None, 'status': 'unavailable'},
+            {'date': '2026-12-14', 'savedMs': 3600000, 'skips': 10, 'status': 'complete'},
+            {'date': '2026-12-15', 'savedMs': 179319, 'skips': 20, 'status': 'partial'},
+        ],
+        'categories': [
+            {'category': 'aigc_overall', 'date': '2026-12-14', 'savedMs': 120000, 'skips': 2},
+            {'category': 'aigc_video', 'date': '2026-12-15', 'savedMs': 60000, 'skips': 1},
+            {'category': 'sponsor', 'date': '2026-12-14', 'savedMs': 300000, 'skips': 4},
+            {'category': 'outro', 'date': '2026-12-15', 'savedMs': 0, 'skips': 0},
+        ],
     }
 
 
@@ -646,6 +742,35 @@ class RecordFormattingTests(SimpleTestCase):
         self.assertEqual(compute_total_pages(25, 10), 3)
         self.assertEqual(compute_total_pages(20, 10), 2)
 
+    def test_saved_durations_and_top_segment_display(self):
+        self.assertEqual(format_saved_ms(0), '0 秒')
+        self.assertEqual(format_saved_ms(None), '0 秒')
+        self.assertEqual(format_saved_ms(3908), '4 秒')
+        self.assertEqual(format_saved_ms(144040), '2.4 分钟')
+        self.assertEqual(format_saved_ms(179319), '3 分钟')
+        self.assertEqual(format_saved_ms(3600000), '1 小时')
+        self.assertEqual(format_saved_ms(9080573), '2.5 小时')
+        self.assertEqual(format_saved_ms(90061000), '1.04 天')
+        self.assertEqual(format_saved_ms(620894847), '7.19 天')
+
+        segment = TopSegment(
+            uuid=UUID1,
+            video_id=BVID,
+            part=2,
+            title='',
+            start_time=10.0,
+            end_time=20.0,
+            category='aigc_overall',
+            skips=1234,
+            saved_ms=9080573,
+        )
+        self.assertEqual(segment.title_display, BVID)
+        self.assertEqual(segment.category_display, 'AIGC 内容')
+        self.assertEqual(segment.saved_display, '2.5 小时')
+        self.assertEqual(segment.skips_display, '1,234')
+        self.assertTrue(segment.video_linkable)
+        self.assertFalse(TopSegment(uuid=UUID1, video_id='BV1/evil').video_linkable)
+
 
 @override_settings(CACHES=TEST_CACHES)
 class ApiDataLayerTests(SimpleTestCase):
@@ -839,6 +964,108 @@ class ApiDataLayerTests(SimpleTestCase):
 
         self.assertEqual([item.uuid for item in user.recent_submissions], [UUID1])
         self.assertEqual(self.api.segment_info_calls, [])
+
+    def test_fetch_user_builds_extended_contribution_sections(self):
+        self.api.contribution_stats_error = None
+        self.api.contribution_stats_result = make_extended_contribution_stats()
+
+        user = fetch_user(USER1, include_last_segment=True, client=self.api)
+
+        contribution = user.contribution
+        self.assertIsNotNone(contribution)
+        self.assertEqual(contribution.year, 2026)
+        self.assertEqual(contribution.today, '2026-12-15')
+        self.assertEqual(contribution.overview_tiles, [
+            {'label': '累计提交', 'value': '100 个片段', 'hint': '今日 +2 个片段'},
+            {'label': '累计节省', 'value': '1.04 天', 'hint': '今日 +3 分钟'},
+            {'label': '累计被跳过', 'value': '1,234 次', 'hint': '今日 +20 次'},
+            {'label': '获得好评', 'value': '3 个片段', 'hint': '40 / 80 个跳过片段被使用'},
+        ])
+        self.assertTrue(contribution.has_top_segments)
+        self.assertEqual(
+            [segment.video_id for segment in contribution.historical_top_segments['bySkips']],
+            ['BV1lifeSkips1'],
+        )
+        self.assertEqual(
+            [segment.video_id for segment in contribution.top_segments['bySavedMs']],
+            ['BV1weekSaved1'],
+        )
+        self.assertEqual(len(contribution.calendar_weeks), 53)
+        self.assertEqual(contribution.calendar_total, 6)
+        self.assertEqual(contribution.calendar_active_days, 3)
+        self.assertIn('2026-12-15 · 提交 2 个片段', contribution.calendar_today_detail)
+        self.assertIn('当天全部片段被跳过 20 次', contribution.calendar_today_detail)
+        self.assertIn('(今日截至当前)', contribution.calendar_today_detail)
+        self.assertEqual(contribution.category_title, '近 7 日分类贡献')
+        self.assertEqual(contribution.category_range, '2026-12-09 至 2026-12-15')
+        self.assertEqual(
+            [(row['label'], row['saved_ms'], row['skips']) for row in contribution.category_contributions],
+            [('赞助/恰饭', 300000, 4), ('AIGC 内容', 180000, 3)],
+        )
+        self.assertEqual(len(contribution.trend_bars), 3)
+        self.assertEqual(contribution.trend_bars[0]['tooltip'], '2026-12-13: 暂无数据')
+        self.assertFalse(contribution.trend_bars[0]['has_data'])
+        self.assertIn('节省 3 分钟', contribution.trend_bars[-1]['tooltip'])
+        self.assertIn('(今日截至当前)', contribution.trend_bars[-1]['tooltip'])
+        self.assertEqual(contribution.trend_total_saved, '1 小时')
+        self.assertEqual(contribution.trend_total_skips, 30)
+        self.assertTrue(contribution.trend_has_data)
+        self.assertIn('贡献数据来自 contributionStats.', contribution.footnote)
+        self.assertIn('近期排行与分类统计自 2026-12-09.', contribution.footnote)
+        self.assertIn('提交按现有片段统计.', contribution.footnote)
+        self.assertIn('数据更新于 2026-12-15 13:00 (Asia/Shanghai).', contribution.footnote)
+
+    def test_fetch_user_leaves_contribution_absent_for_basic_payload(self):
+        self.api.contribution_stats_error = None
+        self.api.contribution_stats_result = make_contribution_stats([make_submission()])
+
+        user = fetch_user(USER1, include_last_segment=True, client=self.api)
+
+        self.assertEqual(len(user.recent_submissions), 1)
+        self.assertIsNone(user.contribution)
+
+    def test_fetch_user_filters_and_caps_extended_contribution_rows(self):
+        self.api.contribution_stats_error = None
+        raw = make_extended_contribution_stats()
+        raw['topSegments'] = {
+            'bySkips': [
+                make_top_segment(
+                    f'{index:08d}-1111-4111-8111-111111111111',
+                    f'BV1cap{index:06d}',
+                    skips=index,
+                )
+                for index in range(12)
+            ] + [
+                make_top_segment('bad-1', 'BV1/evil'),
+                {'uuid': 'missing-video'},
+            ],
+            'bySavedMs': 'invalid',
+        }
+        raw['categories'] = [
+            {'category': 'sponsor', 'date': '2026-12-14', 'savedMs': 60000, 'skips': 1},
+            {'category': 'aigc_overall', 'date': 'bad', 'savedMs': 90000, 'skips': 2},
+            {'category': '', 'date': '2026-12-14', 'savedMs': 90000, 'skips': 2},
+            {'category': 'intro', 'date': '2026-12-14', 'savedMs': 0, 'skips': 0},
+        ]
+        raw['impact'] = [
+            {'date': '2026-12-14', 'savedMs': 0, 'skips': 1, 'status': 'complete'},
+            {'date': '2026-12-15', 'savedMs': None, 'skips': None, 'status': 'partial'},
+            {'date': 'bad-date', 'savedMs': 1, 'skips': 1, 'status': 'complete'},
+        ]
+        self.api.contribution_stats_result = raw
+
+        user = fetch_user(USER1, include_last_segment=True, client=self.api)
+
+        contribution = user.contribution
+        self.assertEqual(len(contribution.top_segments['bySkips']), 10)
+        self.assertNotIn('bySavedMs', contribution.top_segments)
+        labels = {row['label'] for row in contribution.category_contributions}
+        self.assertEqual(labels, {'赞助/恰饭', 'AIGC 内容'})
+        self.assertEqual(contribution.category_contributions[0]['saved_ms'], 90000)
+        self.assertEqual(len(contribution.trend_bars), 2)
+        self.assertEqual(contribution.trend_bars[0]['height_pct'], 5)
+        self.assertFalse(contribution.trend_bars[1]['has_data'])
+        self.assertTrue(contribution.trend_has_data)
 
     def test_fetch_user_without_last_segment_does_not_call_contribution_stats(self):
         fetch_user(USER1, client=self.api)
@@ -1361,6 +1588,112 @@ class BrowserViewTests(SimpleTestCase):
         self.assertContains(response, '票数 / 观看')
         self.assertNotContains(response, '非完整历史')
         self.assertEqual(self.api.segment_info_calls, [UUID1])
+
+    def test_user_page_renders_extended_contribution_sections(self):
+        self.api.contribution_stats_error = None
+        self.api.contribution_stats_result = make_extended_contribution_stats()
+
+        response = self.client.get(self.user_url)
+
+        self.assertEqual(response.status_code, 200)
+        for text in (
+            '贡献概览',
+            '累计贡献与今日数据',
+            '累计提交',
+            '100 个片段',
+            '今日 +2 个片段',
+            '累计节省',
+            '1.04 天',
+            '今日 +3 分钟',
+            '累计被跳过',
+            '1,234 次',
+            '今日 +20 次',
+            '获得好评',
+            '40 / 80 个跳过片段被使用',
+            '贡献前 10 片段',
+            '累计 · 按跳过次数排序',
+            '累计跳过第一',
+            'BV1lifeSkips1',
+            'P2 · 00:10.000–00:20.000 · 赞助/恰饭',
+            '提交日历',
+            '2026 年 · 共 6 个片段 · 活跃 3 天',
+            'data-date="2026-12-15"',
+            '2026-12-15 · 提交 2 个片段',
+            '当天全部片段被跳过 20 次',
+            '节省 3 分钟',
+            '今日截至当前',
+            '近 7 日分类贡献',
+            '2026-12-09 至 2026-12-15',
+            'AIGC 内容',
+            '赞助/恰饭',
+            '近 90 天收获趋势',
+            '2026-12-13 至 2026-12-15',
+            '合计节省 1 小时',
+            '被跳过 30 次',
+            '2026-12-13: 暂无数据',
+            '贡献数据来自 contributionStats.',
+            '数据更新于 2026-12-15 13:00 (Asia/Shanghai).',
+        ):
+            self.assertContains(response, text)
+        self.assertContains(response, '?rankRange=week&amp;rankSort=bySkips')
+        self.assertContains(response, '?rankRange=lifetime&amp;rankSort=bySavedMs')
+        self.assertContains(response, 'href="/video/BV1lifeSkips1/"')
+        self.assertContains(response, f'href="/uuid/{"5" * 8}-5555-4555-8555-555555555555/"')
+        self.assertContains(response, 'data-date=', count=365)
+        self.assertContains(response, 'calendar-day level-1 is-today is-selected')
+        self.assertContains(response, 'class="trend-bar is-empty"')
+        self.assertContains(response, 'class="trend-bar is-today"')
+        self.assertEqual(self.api.contribution_stats_calls, [
+            {'public_user_id': USER1, 'year': None},
+        ])
+        self.assertEqual(self.api.segment_info_calls, [])
+
+    def test_user_page_top_segments_controls_select_range_and_sort(self):
+        self.api.contribution_stats_error = None
+        self.api.contribution_stats_result = make_extended_contribution_stats()
+
+        response = self.client.get(self.user_url + '?rankRange=week&rankSort=bySkips')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, '近 7 日 · 按跳过次数排序')
+        self.assertContains(response, '近 7 日跳过第一')
+        self.assertContains(response, 'BV1weekSkips1')
+        self.assertContains(response, 'AIGC 内容')
+        self.assertNotContains(response, 'BV1lifeSkips1')
+        self.assertContains(response, '?rankRange=week&amp;rankSort=bySavedMs')
+
+        response = self.client.get(self.user_url + '?rankRange=week&rankSort=bySavedMs')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, '近 7 日 · 按节省时长排序')
+        self.assertContains(response, '近 7 日节省第一')
+        self.assertContains(response, 'BV1weekSaved1')
+        self.assertContains(response, '1 小时')
+        self.assertNotContains(response, 'BV1weekSkips1')
+
+    def test_user_page_top_segments_invalid_controls_fall_back_to_default(self):
+        self.api.contribution_stats_error = None
+        self.api.contribution_stats_result = make_extended_contribution_stats()
+
+        response = self.client.get(self.user_url + '?rankRange=year&rankSort=bad')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, '累计 · 按跳过次数排序')
+        self.assertContains(response, 'BV1lifeSkips1')
+
+    def test_user_page_extended_sections_allow_empty_rankings(self):
+        self.api.contribution_stats_error = None
+        raw = make_extended_contribution_stats()
+        raw['topSegments'] = {'bySkips': [], 'bySavedMs': []}
+        raw['historicalTopSegments'] = {'bySkips': [], 'bySavedMs': []}
+        self.api.contribution_stats_result = raw
+
+        response = self.client.get(self.user_url + '?rankRange=week&rankSort=bySkips')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, '贡献前 10 片段')
+        self.assertContains(response, '近 7 日暂无片段收获.')
+        self.assertNotContains(response, 'class="table table-hover modern-table align-middle top-segments-table"')
 
     def test_user_page_renders_malformed_last_segment_video_id_as_text(self):
         self.api.segment_infos[UUID1] = make_info_segment(videoID='BV1/evil')

@@ -69,6 +69,23 @@ def format_submitted(timestamp_ms: Any) -> str:
         return '—'
 
 
+def format_saved_ms(value: Any) -> str:
+    """Format a saved-time duration in milliseconds for contribution views."""
+    ms = max(0, _as_int(value))
+    if ms < 1_000:
+        return '0 秒'
+    if ms < 60_000:
+        return f'{round(ms / 1000)} 秒'
+    if ms < 3_600_000:
+        minutes = f'{ms / 60_000:.1f}'.rstrip('0').rstrip('.')
+        return f'{minutes} 分钟'
+    if ms < 86_400_000:
+        hours = f'{ms / 3_600_000:.1f}'.rstrip('0').rstrip('.')
+        return f'{hours} 小时'
+    days = f'{ms / 86_400_000:.2f}'.rstrip('0').rstrip('.')
+    return f'{days} 天'
+
+
 @dataclass
 class Segment:
     uuid: str
@@ -193,6 +210,7 @@ class User:
     action_type_stats: list[dict[str, Any]] = field(default_factory=list)
     last_segment: Segment | None = None
     recent_submissions: list[Submission] = field(default_factory=list)
+    contribution: ContributionStats | None = None
 
     @property
     def has_custom_username(self) -> bool:
@@ -268,6 +286,104 @@ class Submission:
     def video_linkable(self) -> bool:
         """Whether ``video_id`` can be reversed into the app's video route."""
         return bool(self.video_id) and '/' not in self.video_id
+
+
+@dataclass
+class TopSegment:
+    """One ranked segment from ``contributionStats.topSegments``."""
+
+    uuid: str
+    video_id: str
+    cid: str = ''
+    part: int | None = None
+    title: str = ''
+    start_time: float = 0.0
+    end_time: float = 0.0
+    category: str = ''
+    skips: int = 0
+    saved_ms: int = 0
+
+    @property
+    def video_linkable(self) -> bool:
+        return bool(self.video_id) and '/' not in self.video_id
+
+    @property
+    def title_display(self) -> str:
+        return self.title or self.video_id
+
+    @property
+    def start_display(self) -> str:
+        return format_timecode(self.start_time)
+
+    @property
+    def end_display(self) -> str:
+        return format_timecode(self.end_time)
+
+    @property
+    def category_display(self) -> str:
+        return category_label(self.category)
+
+    @property
+    def saved_display(self) -> str:
+        return format_saved_ms(self.saved_ms)
+
+    @property
+    def skips_display(self) -> str:
+        return f'{self.skips:,}'
+
+
+@dataclass
+class CalendarDay:
+    """One day cell in the contribution submission calendar."""
+
+    date: str
+    count: int = 0
+    level: int = 0
+    is_future: bool = False
+    is_today: bool = False
+    tooltip: str = ''
+    detail: str = ''
+
+
+@dataclass
+class ContributionStats:
+    """Presentation model built from the extended ``contributionStats`` payload."""
+
+    year: int = 0
+    today: str = ''
+    detail_start: str = ''
+    overview_tiles: list[dict[str, Any]] = field(default_factory=list)
+    top_segments: dict[str, list[TopSegment]] = field(default_factory=dict)
+    historical_top_segments: dict[str, list[TopSegment]] = field(default_factory=dict)
+    calendar_weeks: list[list[CalendarDay | None]] = field(default_factory=list)
+    calendar_month_labels: list[str] = field(default_factory=list)
+    calendar_total: int = 0
+    calendar_active_days: int = 0
+    calendar_today_detail: str = ''
+    category_title: str = ''
+    category_range: str = ''
+    category_contributions: list[dict[str, Any]] = field(default_factory=list)
+    trend_bars: list[dict[str, Any]] = field(default_factory=list)
+    trend_start: str = ''
+    trend_end: str = ''
+    trend_total_saved: str = ''
+    trend_total_skips: int = 0
+    trend_has_data: bool = False
+    footnote: str = ''
+
+    @property
+    def has_top_segments(self) -> bool:
+        return bool(self.top_segments or self.historical_top_segments)
+
+    @property
+    def has_sections(self) -> bool:
+        return bool(
+            self.overview_tiles
+            or self.has_top_segments
+            or self.calendar_weeks
+            or self.category_contributions
+            or self.trend_bars
+        )
 
 
 @dataclass

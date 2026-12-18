@@ -2,8 +2,10 @@
 """High-level data loading and view-model conversion on top of the API client."""
 from __future__ import annotations
 
+import datetime
 import logging
 import math
+import re
 from concurrent.futures import ThreadPoolExecutor
 from typing import Iterable
 
@@ -28,13 +30,26 @@ from .categories import (
     normalize_category_key,
 )
 from .filters import SearchFilters, default_api_kwargs
-from .records import Lock, Segment, SegmentPage, Submission, User, compute_total_pages
+from .records import (
+    CHINA_TZ,
+    CalendarDay,
+    ContributionStats,
+    Lock,
+    Segment,
+    SegmentPage,
+    Submission,
+    TopSegment,
+    User,
+    compute_total_pages,
+    format_saved_ms,
+)
 
 logger = logging.getLogger(__name__)
 
 USER_CACHE_PREFIX = 'bsb:user-info:v2:'
 CATEGORY_ORDER = {name: index for index, (name, _label) in enumerate(CATEGORY_CHOICES)}
 ACTION_TYPE_ORDER = {name: index for index, (name, _label) in enumerate(ACTION_TYPE_CHOICES)}
+ISO_DATE_RE = re.compile(r'^\d{4}-\d{2}-\d{2}$')
 
 
 def _client_base(client) -> str:
@@ -187,12 +202,469 @@ def _parse_recent_submissions(raw_stats) -> list[Submission]:
     return submissions
 
 
+def _parse_iso_date(value) -> datetime.date | None:
+    text = _as_text(value)
+    if not ISO_DATE_RE.match(text):
+        return None
+    try:
+        return datetime.date.fromisoformat(text)
+    except ValueError:
+        return None
+
+
+def _format_generated_at(value) -> str:
+    text = _as_text(value)
+    if not text:
+        return ''
+    try:
+        parsed = datetime.datetime.fromisoformat(text.replace('Z', '+00:00'))
+    except ValueError:
+        return ''
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=datetime.timezone.utc)
+    return parsed.astimezone(CHINA_TZ).strftime('%Y-%m-%d %H:%M')
+
+
+def _parse_top_segments(raw_segments) -> dict[str, list[TopSegment]]:
+    """Parse ``topSegments`` / ``historicalTopSegments`` payloads."""
+    if not isinstance(raw_segments, dict):
+        return {}
+    parsed: dict[str, list[TopSegment]] = {}
+    for key in ('bySkips', 'bySavedMs'):
+        raw_items = raw_segments.get(key)
+        if not isinstance(raw_items, list):
+            continue
+        items: list[TopSegment] = []
+        for raw in raw_items[:10]:
+            if not isinstance(raw, dict):
+                continue
+            segment_uuid = _as_text(raw.get('uuid') or raw.get('UUID'))
+            video_id = _as_text(raw.get('videoID'))
+            if not segment_uuid or not video_id or '/' in video_id:
+                continue
+            part = _as_int(raw.get('part'))
+            items.append(TopSegment(
+                uuid=segment_uuid,
+                video_id=video_id,
+                cid=_as_text(raw.get('cid')),
+                part=part if part > 0 else None,
+                title=_as_text(raw.get('title')),
+                start_time=_as_float(raw.get('startTime')),
+                end_time=_as_float(raw.get('endTime')),
+                category=_as_text(raw.get('category')),
+                skips=max(0, _as_int(raw.get('skips'))),
+                saved_ms=max(0, _as_int(raw.get('savedMs'))),
+            ))
+        parsed[key] = items
+    return parsed
+
+
+def _parse_impact(raw_impact) -> tuple[dict[str, dict], list[tuple[str, dict]]]:
+    """Parse daily impact entries keyed by date, preserving their order."""
+    if not isinstance(raw_impact, list):
+        return {}, []
+    by_date: dict[str, dict] = {}
+    ordered: list[tuple[str, dict]] = []
+    for raw in raw_impact:
+        if not isinstance(raw, dict):
+            continue
+        date_text = _as_text(raw.get('date'))
+        parsed_date = _parse_iso_date(date_text)
+        if parsed_date is None:
+            continue
+        status = _as_text(raw.get('status')).lower()
+        if status not in ('complete', 'partial', 'unavailable'):
+            continue
+        entry: dict = {'status': status, 'skips': None, 'saved_ms': None}
+        if status in ('complete', 'partial'):
+            if raw.get('skips') is not None:
+                entry['skips'] = max(0, _as_int(raw.get('skips')))
+            if raw.get('savedMs') is not None:
+                entry['saved_ms'] = max(0, _as_int(raw.get('savedMs')))
+            if entry['skips'] is None and entry['saved_ms'] is None:
+                entry['status'] = 'unavailable'
+        entry['date'] = date_text
+        by_date[date_text] = entry
+        ordered.append((date_text, entry))
+    ordered.sort(key=lambda item: item[0])
+    return by_date, ordered
+
+
+def _impact_text(entry: dict | None) -> str:
+    """Describe one day's impact values, or an empty string when unavailable."""
+    if not isinstance(entry, dict) or entry.get('status') not in ('complete', 'partial'):
+        return ''
+    parts: list[str] = []
+    if entry.get('skips') is not None:
+        parts.append(f'当天全部片段被跳过 {entry["skips"]:,} 次')
+    if entry.get('saved_ms') is not None:
+        parts.append(f'节省 {format_saved_ms(entry["saved_ms"])}')
+    if not parts:
+        return ''
+    text = ' · '.join(parts)
+    if entry.get('status') == 'partial':
+        text += ' (今日截至当前)'
+    return text
+
+
+def _day_level(count: int) -> int:
+    if count <= 0:
+        return 0
+    if count <= 2:
+        return 1
+    if count <= 5:
+        return 2
+    if count <= 9:
+        return 3
+    return 4
+
+
+def _build_calendar(
+    raw: dict,
+    *,
+    year: int,
+    today_text: str,
+    today_date: datetime.date | None,
+    impact_by_date: dict[str, dict],
+) -> tuple[list[list[CalendarDay | None]], list[str], int, int, str]:
+    """Build a Monday-first yearly calendar heatmap and its default detail."""
+    raw_submissions = raw.get('submissions')
+    if not isinstance(raw_submissions, list) or not 2000 <= year <= 2100:
+        return [], [], 0, 0, ''
+    counts: dict[str, int] = {}
+    for item in raw_submissions:
+        if not isinstance(item, dict):
+            continue
+        date_text = _as_text(item.get('date'))
+        if _parse_iso_date(date_text) is None:
+            continue
+        counts[date_text] = counts.get(date_text, 0) + max(0, _as_int(item.get('count')))
+
+    if today_date is None:
+        today_date = max((_parse_iso_date(date_text) for date_text in counts), default=None)
+    if today_date is None:
+        today_date = datetime.date(year, 12, 31)
+    if not today_text:
+        today_text = today_date.isoformat()
+
+    first_day = datetime.date(year, 1, 1)
+    last_day = datetime.date(year, 12, 31)
+    cells: list[CalendarDay | None] = [None] * first_day.weekday()
+    total = 0
+    active_days = 0
+    day = first_day
+    selected_detail = ''
+    while day <= last_day:
+        date_text = day.isoformat()
+        count = counts.get(date_text, 0)
+        if count:
+            total += count
+            active_days += 1
+        is_future = day > today_date
+        is_today = day == today_date
+        impact_text = _impact_text(impact_by_date.get(date_text))
+        if is_future:
+            tooltip = f'{date_text}: 未来日期'
+            detail = f'{date_text} · 尚未到来'
+        else:
+            base = f'{date_text}: 提交 {count:,} 个片段'
+            detail_base = f'{date_text} · 提交 {count:,} 个片段'
+            if impact_text:
+                tooltip = f'{base} · {impact_text}'
+                detail = f'{detail_base} · {impact_text}'
+            else:
+                tooltip = base
+                detail = detail_base
+        cells.append(CalendarDay(
+            date=date_text,
+            count=count,
+            level=_day_level(count),
+            is_future=is_future,
+            is_today=is_today,
+            tooltip=tooltip,
+            detail=detail,
+        ))
+        if is_today or (day == last_day and not selected_detail and year < today_date.year):
+            selected_detail = detail
+        day += datetime.timedelta(days=1)
+    while len(cells) % 7:
+        cells.append(None)
+
+    weeks = [cells[index:index + 7] for index in range(0, len(cells), 7)]
+    month_labels: list[str] = []
+    for week in weeks:
+        label = ''
+        for cell in week:
+            if cell is not None and cell.date.endswith('-01'):
+                label = f'{int(cell.date[5:7])}月'
+                break
+        month_labels.append(label)
+    if not selected_detail:
+        for week in reversed(weeks):
+            for cell in reversed(week):
+                if cell is not None and not cell.is_future:
+                    selected_detail = cell.detail
+                    break
+            if selected_detail:
+                break
+    return weeks, month_labels, total, active_days, selected_detail
+
+
+def _build_categories(
+    raw_categories,
+    *,
+    detail_start: str,
+    today: str,
+) -> tuple[str, str, list[dict]]:
+    if not isinstance(raw_categories, list):
+        return '', '', []
+    merged: dict[str, dict[str, int]] = {}
+    for item in raw_categories:
+        if not isinstance(item, dict):
+            continue
+        raw_key = _as_text(item.get('category'))
+        if not raw_key:
+            continue
+        key = normalize_category_key(raw_key)
+        saved_ms = max(0, _as_int(item.get('savedMs')))
+        skips = max(0, _as_int(item.get('skips')))
+        if saved_ms == 0 and skips == 0:
+            continue
+        row = merged.setdefault(key, {'saved_ms': 0, 'skips': 0})
+        row['saved_ms'] += saved_ms
+        row['skips'] += skips
+    if not merged:
+        return '', '', []
+    max_saved = max(row['saved_ms'] for row in merged.values())
+    rows = []
+    for key, row in merged.items():
+        saved_ms = row['saved_ms']
+        width = 0
+        if max_saved > 0 and saved_ms > 0:
+            width = max(4, round(saved_ms / max_saved * 100))
+        rows.append({
+            'key': key,
+            'label': category_label(key),
+            'saved_ms': saved_ms,
+            'saved_display': format_saved_ms(saved_ms),
+            'skips': row['skips'],
+            'skips_display': f'{row["skips"]:,}',
+            'width_pct': width,
+        })
+    rows.sort(key=lambda item: (item['saved_ms'], item['skips'], item['label']), reverse=True)
+    start_date = _parse_iso_date(detail_start)
+    end_date = _parse_iso_date(today)
+    title = '近期分类贡献'
+    range_label = ''
+    if start_date and end_date and start_date <= end_date:
+        range_label = detail_start if start_date == end_date else f'{detail_start} 至 {today}'
+        if (end_date - start_date).days + 1 == 7:
+            title = '近 7 日分类贡献'
+    return title, range_label, rows
+
+
+def _build_trend(raw_impact, today: str) -> tuple[list[dict], str, str, str, int, bool]:
+    _, ordered = _parse_impact(raw_impact)
+    if not ordered:
+        return [], '', '', '', 0, False
+    max_saved = max(
+        (entry['saved_ms'] for _, entry in ordered
+         if entry['status'] in ('complete', 'partial') and entry.get('saved_ms') is not None),
+        default=0,
+    )
+    bars: list[dict] = []
+    total_saved = 0
+    total_skips = 0
+    has_data = False
+    for date_text, entry in ordered:
+        status = entry.get('status')
+        saved_ms = entry.get('saved_ms') if status in ('complete', 'partial') else None
+        skips = entry.get('skips') if status in ('complete', 'partial') else None
+        if saved_ms is not None:
+            total_saved += saved_ms
+            has_data = True
+        if skips is not None:
+            total_skips += skips
+        if saved_ms is not None:
+            height = 5
+            if saved_ms > 0 and max_saved > 0:
+                height = max(8, round(saved_ms / max_saved * 100))
+            parts = []
+            if saved_ms is not None:
+                parts.append(f'节省 {format_saved_ms(saved_ms)}')
+            if skips is not None:
+                parts.append(f'被跳过 {skips:,} 次')
+            tooltip = f'{date_text}: ' + ' · '.join(parts)
+            if status == 'partial':
+                tooltip += ' (今日截至当前)'
+            is_available = True
+        else:
+            height = 5
+            tooltip = f'{date_text}: 暂无数据'
+            is_available = False
+        bars.append({
+            'date': date_text,
+            'height_pct': height,
+            'has_data': is_available,
+            'tooltip': tooltip,
+            'is_today': date_text == today,
+        })
+    return (
+        bars,
+        bars[0]['date'],
+        bars[-1]['date'],
+        format_saved_ms(total_saved) if has_data else '',
+        total_skips,
+        has_data,
+    )
+
+
+def _build_contribution_stats(raw) -> ContributionStats | None:
+    """Convert a full ``contributionStats`` payload into a view model.
+
+    Older compatible servers may only return ``recentSubmissions``; in that
+    case ``None`` is returned so the user page keeps its previous layout.
+    """
+    if not isinstance(raw, dict):
+        return None
+    today = _as_text(raw.get('today'))
+    today_date = _parse_iso_date(today)
+    detail_start = _as_text(raw.get('detailStart'))
+    generated_display = _format_generated_at(raw.get('generatedAt'))
+    today_submissions = max(0, _as_int(raw.get('todaySubmissions')))
+    impact_by_date, _ordered_impact = _parse_impact(raw.get('impact'))
+    today_impact = impact_by_date.get(today) if today else None
+    if today_impact and today_impact.get('status') not in ('complete', 'partial'):
+        today_impact = None
+
+    overview_tiles: list[dict] = []
+    lifetime_raw = raw.get('lifetime')
+    if isinstance(lifetime_raw, dict):
+        lifetime = {
+            key: max(0, _as_int(lifetime_raw.get(key)))
+            for key in ('submissions', 'skipSegments', 'usedSegments', 'skips', 'savedMs', 'positiveSegments')
+        }
+        submit_hint = ''
+        if today_submissions > 0:
+            submit_hint = f'今日 +{today_submissions:,} 个片段'
+        elif lifetime['skipSegments'] > 0:
+            submit_hint = f'{lifetime["usedSegments"]:,} / {lifetime["skipSegments"]:,} 个跳过片段被使用'
+        overview_tiles.append({
+            'label': '累计提交',
+            'value': f'{lifetime["submissions"]:,} 个片段',
+            'hint': submit_hint,
+        })
+        saved_hint = ''
+        if today_impact and today_impact.get('saved_ms') is not None and today_impact['saved_ms'] > 0:
+            saved_hint = f'今日 +{format_saved_ms(today_impact["saved_ms"])}'
+        overview_tiles.append({
+            'label': '累计节省',
+            'value': format_saved_ms(lifetime['savedMs']),
+            'hint': saved_hint,
+        })
+        skips_hint = ''
+        if today_impact and today_impact.get('skips') is not None and today_impact['skips'] > 0:
+            skips_hint = f'今日 +{today_impact["skips"]:,} 次'
+        overview_tiles.append({
+            'label': '累计被跳过',
+            'value': f'{lifetime["skips"]:,} 次',
+            'hint': skips_hint,
+        })
+        positive_hint = ''
+        if lifetime['skipSegments'] > 0:
+            positive_hint = f'{lifetime["usedSegments"]:,} / {lifetime["skipSegments"]:,} 个跳过片段被使用'
+        overview_tiles.append({
+            'label': '获得好评',
+            'value': f'{lifetime["positiveSegments"]:,} 个片段',
+            'hint': positive_hint,
+        })
+
+    top_segments = _parse_top_segments(raw.get('topSegments'))
+    historical_top_segments = _parse_top_segments(raw.get('historicalTopSegments'))
+
+    year = _as_int(raw.get('year'))
+    if not 2000 <= year <= 2100:
+        raw_submissions = raw.get('submissions')
+        years = []
+        if isinstance(raw_submissions, list):
+            for item in raw_submissions:
+                if isinstance(item, dict):
+                    parsed = _parse_iso_date(item.get('date'))
+                    if parsed is not None:
+                        years.append(parsed.year)
+        if not years and today_date is not None:
+            years.append(today_date.year)
+        year = max(years) if years else 0
+    (
+        calendar_weeks,
+        calendar_month_labels,
+        calendar_total,
+        calendar_active_days,
+        calendar_today_detail,
+    ) = _build_calendar(
+        raw,
+        year=year,
+        today_text=today,
+        today_date=today_date,
+        impact_by_date=impact_by_date,
+    )
+
+    category_title, category_range, category_contributions = _build_categories(
+        raw.get('categories'),
+        detail_start=detail_start,
+        today=today,
+    )
+    (
+        trend_bars,
+        trend_start,
+        trend_end,
+        trend_total_saved,
+        trend_total_skips,
+        trend_has_data,
+    ) = _build_trend(raw.get('impact'), today)
+
+    stats = ContributionStats(
+        year=year,
+        today=today,
+        detail_start=detail_start,
+        overview_tiles=overview_tiles,
+        top_segments=top_segments,
+        historical_top_segments=historical_top_segments,
+        calendar_weeks=calendar_weeks,
+        calendar_month_labels=calendar_month_labels,
+        calendar_total=calendar_total,
+        calendar_active_days=calendar_active_days,
+        calendar_today_detail=calendar_today_detail,
+        category_title=category_title,
+        category_range=category_range,
+        category_contributions=category_contributions,
+        trend_bars=trend_bars,
+        trend_start=trend_start,
+        trend_end=trend_end,
+        trend_total_saved=trend_total_saved,
+        trend_total_skips=trend_total_skips,
+        trend_has_data=trend_has_data,
+    )
+    if not stats.has_sections:
+        return None
+    notes: list[str] = []
+    if detail_start and today:
+        notes.append(f'近期排行与分类统计自 {detail_start}.')
+    if _as_text(raw.get('submissionBasis')) == 'existing_segments':
+        notes.append('提交按现有片段统计.')
+    if generated_display:
+        notes.append(f'数据更新于 {generated_display} (Asia/Shanghai).')
+    stats.footnote = '贡献数据来自 contributionStats. ' + ' '.join(notes) if notes else '贡献数据来自 contributionStats.'
+    return stats
+
+
 def user_from_info(
     info: dict,
     *,
     stats: dict | None = None,
     last_segment: Segment | None = None,
     recent_submissions: list[Submission] | None = None,
+    contribution: ContributionStats | None = None,
 ) -> User:
     info = info if isinstance(info, dict) else {}
     user_id = _as_text(info.get('userID'))
@@ -217,6 +689,7 @@ def user_from_info(
         action_type_stats=_build_breakdown(action_type_counts, ACTION_TYPE_ORDER, action_type_label),
         last_segment=last_segment,
         recent_submissions=list(recent_submissions or []),
+        contribution=contribution,
     )
 
 
@@ -447,9 +920,11 @@ def fetch_user(
 
     last_segment = None
     recent_submissions: list[Submission] = []
+    raw_contribution = None
     if include_last_segment:
         try:
-            recent_submissions = _parse_recent_submissions(api.contribution_stats(user_id))
+            raw_contribution = api.contribution_stats(user_id)
+            recent_submissions = _parse_recent_submissions(raw_contribution)
         except SponsorBlockApiError as exc:
             # Older compatible servers do not implement contributionStats;
             # fall back to the single lastSegmentID from userInfo.
@@ -462,11 +937,13 @@ def fetch_user(
                 except SponsorBlockApiError as exc:
                     logger.warning('Could not load last segment %s for %s: %s', last_segment_id, user_id, exc)
 
+    contribution = _build_contribution_stats(raw_contribution)
     return user_from_info(
         info,
         stats=stats,
         last_segment=last_segment,
         recent_submissions=recent_submissions,
+        contribution=contribution,
     )
 
 

@@ -286,7 +286,32 @@ def userid_detail(request, userid):
     except SponsorBlockApiError as exc:
         return _error_response(request, exc)
 
-    return render(request, 'browser/userid.html', {'user': user})
+    top_range = request.GET.get('rankRange', 'lifetime')
+    if top_range not in ('lifetime', 'week'):
+        top_range = 'lifetime'
+    top_sort = request.GET.get('rankSort', 'bySkips')
+    if top_sort not in ('bySkips', 'bySavedMs'):
+        top_sort = 'bySkips'
+    top_segments = []
+    contribution = user.contribution
+    if contribution is not None:
+        source = (
+            contribution.historical_top_segments
+            if top_range == 'lifetime'
+            else contribution.top_segments
+        )
+        top_segments = source.get(top_sort, []) if source else []
+    return render(request, 'browser/userid.html', {
+        'user': user,
+        'top_segments': top_segments,
+        'top_range': top_range,
+        'top_sort': top_sort,
+        'top_range_label': '累计' if top_range == 'lifetime' else '近 7 日',
+        'top_sort_label': '跳过次数' if top_sort == 'bySkips' else '节省时长',
+        'top_empty_text': (
+            '还没有片段收获.' if top_range == 'lifetime' else '近 7 日暂无片段收获.'
+        ),
+    })
 
 
 @require_GET

@@ -114,6 +114,192 @@
 </div>
 {% endif %}
 
+{% if user.contribution and user.contribution.has_sections %}
+{% if user.contribution.overview_tiles %}
+<div class="row layout-row">
+    <div class="col-12 min-w-0">
+        <div class="page-section glass glow-border">
+            <div class="section-head">
+                <h2 class="section-title">贡献概览</h2>
+                <span class="section-sub">累计贡献与今日数据</span>
+            </div>
+            <div class="user-stats user-stats--zh">
+                {% for tile in user.contribution.overview_tiles %}
+                <div class="user-stat-tile">
+                    <div class="user-stat-label">{{ tile.label }}</div>
+                    <div class="user-stat-value">{{ tile.value }}</div>
+                    {% if tile.hint %}<div class="user-stat-hint">{{ tile.hint }}</div>{% endif %}
+                </div>
+                {% endfor %}
+            </div>
+        </div>
+    </div>
+</div>
+{% endif %}
+
+{% if user.contribution.has_top_segments %}
+<div class="row layout-row">
+    <div class="col-12 min-w-0">
+        <div class="page-section glass glow-border" id="topSegmentsSection">
+            <div class="section-head">
+                <div>
+                    <h2 class="section-title">贡献前 10 片段</h2>
+                    <div class="section-sub">{{ top_range_label }} · 按{{ top_sort_label }}排序</div>
+                </div>
+                <div class="top-segment-controls">
+                    <span class="top-segment-control-label">范围</span>
+                    <a href="?rankRange=lifetime&amp;rankSort={{ top_sort }}" class="btn btn-sm {% if top_range == 'lifetime' %}btn-primary{% else %}btn-secondary{% endif %}"{% if top_range == 'lifetime' %} aria-current="true"{% endif %}>累计</a>
+                    <a href="?rankRange=week&amp;rankSort={{ top_sort }}" class="btn btn-sm {% if top_range == 'week' %}btn-primary{% else %}btn-secondary{% endif %}"{% if top_range == 'week' %} aria-current="true"{% endif %}>近 7 日</a>
+                    <span class="top-segment-control-label">排序</span>
+                    <a href="?rankRange={{ top_range }}&amp;rankSort=bySkips" class="btn btn-sm {% if top_sort == 'bySkips' %}btn-primary{% else %}btn-secondary{% endif %}"{% if top_sort == 'bySkips' %} aria-current="true"{% endif %}>跳过次数</a>
+                    <a href="?rankRange={{ top_range }}&amp;rankSort=bySavedMs" class="btn btn-sm {% if top_sort == 'bySavedMs' %}btn-primary{% else %}btn-secondary{% endif %}"{% if top_sort == 'bySavedMs' %} aria-current="true"{% endif %}>节省时长</a>
+                </div>
+            </div>
+            {% if top_segments %}
+            <div class="table-container">
+                <div class="table-responsive" tabindex="0">
+                <table class="table table-hover modern-table align-middle top-segments-table">
+                    <thead>
+                        <tr>
+                            <th scope="col">排名</th>
+                            <th scope="col">片段</th>
+                            <th scope="col" class="text-end">被跳过</th>
+                            <th scope="col" class="text-end">节省时长</th>
+                            <th scope="col">操作</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for segment in top_segments %}
+                        <tr>
+                            <td class="text-nowrap top-rank">#{{ forloop.counter }}</td>
+                            <td class="submission-video">
+                                {% if segment.video_linkable %}
+                                <a href="{% url 'video' segment.video_id %}">{{ segment.video_id }}</a>
+                                {% else %}
+                                <span>{{ segment.video_id }}</span>
+                                {% endif %}
+                                {% if segment.title %}<div class="submission-title" title="{{ segment.title }}">{{ segment.title }}</div>{% endif %}
+                                <div class="top-segment-meta">{% if segment.part %}P{{ segment.part }} · {% endif %}{{ segment.start_display }}–{{ segment.end_display }} · {{ segment.category_display }}</div>
+                            </td>
+                            <td class="text-nowrap text-end">{{ segment.skips_display }}</td>
+                            <td class="text-nowrap text-end">{{ segment.saved_display }}</td>
+                            <td class="text-nowrap">
+                                <div class="submission-actions">
+                                    <button type="button" class="clip" data-value="{{ segment.uuid }}" title="复制片段 UUID" aria-label="复制片段 UUID"><svg class="icon" aria-hidden="true"><use href="#i-copy"></use></svg></button>
+                                    <a href="{% url 'uuid' segment.uuid %}" class="cell-link" title="查看片段详情" aria-label="查看片段详情"><svg class="icon" aria-hidden="true"><use href="#i-external"></use></svg></a>
+                                </div>
+                            </td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+                </div>
+            </div>
+            <div class="small text-muted mt-2">最多显示 10 条; 累计排行来自 historicalTopSegments, 近 7 日排行来自 topSegments.</div>
+            <div class="small text-muted mt-1 d-md-none">左右滑动表格查看完整列.</div>
+            {% else %}
+            <div class="empty-state">{{ top_empty_text }}</div>
+            {% endif %}
+        </div>
+    </div>
+</div>
+{% endif %}
+
+{% if user.contribution.calendar_weeks %}
+<div class="row layout-row">
+    <div class="col-12 min-w-0">
+        <div class="page-section glass glow-border" id="contributionCalendarSection">
+            <div class="section-head">
+                <div>
+                    <h2 class="section-title">提交日历</h2>
+                    <div class="section-sub">{{ user.contribution.year }} 年 · 共 {{ user.contribution.calendar_total }} 个片段 · 活跃 {{ user.contribution.calendar_active_days }} 天</div>
+                </div>
+            </div>
+            <div class="calendar-scroll">
+                <div class="calendar-inner" style="--calendar-weeks: {{ user.contribution.calendar_weeks|length }};">
+                    <div class="calendar-months" aria-hidden="true">
+                        {% for label in user.contribution.calendar_month_labels %}<span>{{ label }}</span>{% endfor %}
+                    </div>
+                    <div class="calendar-body">
+                        <div class="calendar-weekdays" aria-hidden="true"><span>一</span><span>二</span><span>三</span><span>四</span><span>五</span><span>六</span><span>日</span></div>
+                        <div class="calendar-grid" role="group" aria-label="{{ user.contribution.year }} 年提交日历">
+                            {% for week in user.contribution.calendar_weeks %}
+                            {% for day in week %}
+                            {% if day %}
+                            <button type="button" class="calendar-day level-{{ day.level }}{% if day.is_today %} is-today is-selected{% endif %}{% if day.is_future %} is-future{% endif %}"{% if day.is_future %} disabled{% endif %} data-calendar-day data-date="{{ day.date }}" data-detail="{{ day.detail }}" title="{{ day.tooltip }}" aria-label="{{ day.tooltip }}" aria-pressed="{% if day.is_today %}true{% else %}false{% endif %}"></button>
+                            {% else %}
+                            <span class="calendar-day calendar-day--blank" aria-hidden="true"></span>
+                            {% endif %}
+                            {% endfor %}
+                            {% endfor %}
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <div class="calendar-footer">
+                <div class="calendar-detail" id="calendarDetail" aria-live="polite" title="{{ user.contribution.calendar_today_detail }}">{{ user.contribution.calendar_today_detail }}</div>
+                <div class="calendar-legend" aria-hidden="true"><span>少</span><i class="calendar-swatch level-0"></i><i class="calendar-swatch level-1"></i><i class="calendar-swatch level-2"></i><i class="calendar-swatch level-3"></i><i class="calendar-swatch level-4"></i><span>多</span></div>
+            </div>
+            <div class="small text-muted mt-2 d-md-none">左右滑动日历查看全年.</div>
+        </div>
+    </div>
+</div>
+{% endif %}
+
+{% if user.contribution.category_contributions or user.contribution.trend_bars %}
+<div class="row layout-row">
+    {% if user.contribution.category_contributions %}
+    <div class="col-12 {% if user.contribution.trend_bars %}col-lg-5{% endif %} min-w-0">
+        <div class="page-section glass glow-border h-100">
+            <div class="section-head">
+                <div>
+                    <h2 class="section-title">{{ user.contribution.category_title }}</h2>
+                    {% if user.contribution.category_range %}<div class="section-sub">{{ user.contribution.category_range }} · 按节省时长</div>{% endif %}
+                </div>
+            </div>
+            <div class="contribution-category-list">
+                {% for row in user.contribution.category_contributions %}
+                <div class="contribution-category-row">
+                    <div class="contribution-category-head"><span>{{ row.label }}</span><span class="contribution-category-values">{{ row.saved_display }} · 被跳过 {{ row.skips_display }} 次</span></div>
+                    <div class="contribution-category-bar" aria-hidden="true"><i style="width: {{ row.width_pct }}%"></i></div>
+                </div>
+                {% endfor %}
+            </div>
+        </div>
+    </div>
+    {% endif %}
+    {% if user.contribution.trend_bars %}
+    <div class="col-12 {% if user.contribution.category_contributions %}col-lg-7{% endif %} min-w-0">
+        <div class="page-section glass glow-border h-100">
+            <div class="section-head">
+                <div>
+                    <h2 class="section-title">近 90 天收获趋势</h2>
+                    {% if user.contribution.trend_has_data %}<div class="section-sub">{{ user.contribution.trend_start }} 至 {{ user.contribution.trend_end }} · 合计节省 {{ user.contribution.trend_total_saved }} · 被跳过 {{ user.contribution.trend_total_skips }} 次</div>{% endif %}
+                </div>
+            </div>
+            {% if user.contribution.trend_has_data %}
+            <div class="trend-chart">
+                <div class="trend-bars" role="img" aria-label="近 90 天每日节省时长趋势, 合计节省 {{ user.contribution.trend_total_saved }}, 被跳过 {{ user.contribution.trend_total_skips }} 次">
+                    {% for bar in user.contribution.trend_bars %}
+                    <i class="trend-bar{% if not bar.has_data %} is-empty{% endif %}{% if bar.is_today %} is-today{% endif %}" style="height: {{ bar.height_pct }}%" title="{{ bar.tooltip }}"></i>
+                    {% endfor %}
+                </div>
+                <div class="trend-axis"><span>{{ user.contribution.trend_start }}</span><span>{{ user.contribution.trend_end }}</span></div>
+            </div>
+            <div class="small text-muted mt-2">柱高表示每日节省时长; 浅色柱为暂无数据日期.</div>
+            {% else %}
+            <div class="empty-state">近 90 天暂无收获数据.</div>
+            {% endif %}
+        </div>
+    </div>
+    {% endif %}
+</div>
+{% endif %}
+{% if user.contribution.footnote %}
+<div class="small text-muted contribution-footnote">{{ user.contribution.footnote }}</div>
+{% endif %}
+{% endif %}
+
 {% if user.recent_submissions %}
 <div class="row layout-row">
     <div class="col-12 min-w-0">
@@ -207,5 +393,31 @@
         </div>
     </div>
 </div>
+{% endif %}
+
+{% if user.contribution and user.contribution.calendar_weeks %}
+<script>
+(function () {
+    var detail = document.getElementById('calendarDetail');
+    if (!detail) return;
+    var days = Array.prototype.slice.call(document.querySelectorAll('.calendar-day[data-calendar-day]'));
+    function select(day) {
+        if (day.classList.contains('is-selected')) return;
+        days.forEach(function (item) {
+            item.classList.remove('is-selected');
+            item.setAttribute('aria-pressed', 'false');
+        });
+        day.classList.add('is-selected');
+        day.setAttribute('aria-pressed', 'true');
+        var nextDetail = day.getAttribute('data-detail') || '';
+        detail.textContent = nextDetail;
+        detail.title = nextDetail;
+    }
+    days.forEach(function (day) {
+        day.addEventListener('click', function () { select(day); });
+        day.addEventListener('focus', function () { select(day); });
+    });
+})();
+</script>
 {% endif %}
 {% endblock body %}
