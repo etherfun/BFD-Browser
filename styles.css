@@ -1229,11 +1229,45 @@
             line-height: 1.35;
         }
 
+        .top-segments-table {
+            table-layout: fixed;
+            width: 100%;
+            min-width: 620px;
+        }
+
+        .top-segments-table .top-col-rank {
+            width: 4rem;
+        }
+
+        .top-segments-table .top-col-skips {
+            width: 7.5rem;
+        }
+
+        .top-segments-table .top-col-saved {
+            width: 8.5rem;
+        }
+
+        .top-segments-table .top-col-actions {
+            width: 5.5rem;
+        }
+
         .top-segments-table .top-rank {
             color: var(--muted);
             font-variant-numeric: tabular-nums;
             font-size: .78rem;
-            width: 3rem;
+        }
+
+        .top-segments-table .top-num {
+            font-variant-numeric: tabular-nums;
+        }
+
+        .top-segments-table .submission-video {
+            min-width: 0;
+        }
+
+        .top-segments-table .submission-title,
+        .top-segments-table .top-segment-meta {
+            max-width: 100%;
         }
 
         .top-segment-meta {
@@ -1245,6 +1279,13 @@
             white-space: nowrap;
             overflow: hidden;
             text-overflow: ellipsis;
+        }
+
+        .contribution-right-stack {
+            display: flex;
+            flex-direction: column;
+            gap: var(--layout-stack-gap);
+            height: 100%;
         }
 
         /* Submission calendar heatmap */

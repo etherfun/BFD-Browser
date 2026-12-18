@@ -2018,19 +2018,20 @@
             const meta = (segment.part ? 'P' + segment.part + ' · ' : '') +
                 fmtTimecode(segment.startTime) + '–' + fmtTimecode(segment.endTime) + ' · ' + categoryLabel(segment.category);
             return '<tr>' +
-                '<td class="text-nowrap top-rank">#' + (index + 1) + '</td>' +
-                '<td class="submission-video">' + videoCell +
+                '<td class="text-nowrap text-start top-rank">#' + (index + 1) + '</td>' +
+                '<td class="submission-video text-start">' + videoCell +
                     (title ? '<div class="submission-title" title="' + esc(title) + '">' + esc(title) + '</div>' : '') +
                     '<div class="top-segment-meta">' + esc(meta) + '</div></td>' +
-                '<td class="text-nowrap text-end">' + esc(fmtNumber(segment.skips)) + '</td>' +
-                '<td class="text-nowrap text-end">' + esc(fmtSavedMs(segment.savedMs)) + '</td>' +
-                '<td class="text-nowrap"><div class="submission-actions">' +
+                '<td class="text-nowrap text-end top-num">' + esc(fmtNumber(segment.skips)) + '</td>' +
+                '<td class="text-nowrap text-end top-num">' + esc(fmtSavedMs(segment.savedMs)) + '</td>' +
+                '<td class="text-nowrap text-end"><div class="submission-actions">' +
                     '<button type="button" class="clip" data-value="' + esc(segment.uuid) + '" title="复制片段 UUID" aria-label="复制片段 UUID">' + icon('copy') + '</button>' +
                     '<a href="' + esc(buildHash('uuid/' + encodeURIComponent(segment.uuid))) + '" class="cell-link" title="查看片段详情" aria-label="查看片段详情">' + icon('external') + '</a>' +
                 '</div></td></tr>';
         }).join('');
         return '<div class="table-container"><div class="table-responsive" tabindex="0"><table class="table table-hover modern-table align-middle top-segments-table">' +
-            '<thead><tr><th scope="col">排名</th><th scope="col">片段</th><th scope="col" class="text-end">被跳过</th><th scope="col" class="text-end">节省时长</th><th scope="col">操作</th></tr></thead>' +
+            '<colgroup><col class="top-col-rank"><col class="top-col-segment"><col class="top-col-skips"><col class="top-col-saved"><col class="top-col-actions"></colgroup>' +
+            '<thead><tr><th scope="col" class="text-start">排名</th><th scope="col" class="text-start">片段</th><th scope="col" class="text-end">被跳过</th><th scope="col" class="text-end">节省时长</th><th scope="col" class="text-end">操作</th></tr></thead>' +
             '<tbody>' + rows + '</tbody></table></div></div>' +
             '<div class="small text-muted mt-2">最多显示 10 条; 累计排行来自 historicalTopSegments, 近 7 日排行来自 topSegments.</div>' +
             '<div class="small text-muted mt-1 d-md-none">左右滑动表格查看完整列.</div>';
@@ -2088,7 +2089,7 @@
         });
     }
 
-    function contributionCalendarHtml(calendar) {
+    function contributionCalendarHtml(calendar, fullHeight) {
         if (!calendar || !calendar.weeks.length) return '';
         const monthSpans = calendar.monthLabels.map(function (label) { return '<span>' + esc(label) + '</span>'; }).join('');
         const weekdays = '<span>一</span><span>二</span><span>三</span><span>四</span><span>五</span><span>六</span><span>日</span>';
@@ -2104,15 +2105,15 @@
                     ' title="' + esc(day.tooltip) + '" aria-label="' + esc(day.tooltip) + '" aria-pressed="' + (day.date === calendar.selectedDate ? 'true' : 'false') + '"></button>';
             }).join('');
         }).join('');
-        return '<div class="row layout-row"><div class="col-12 min-w-0"><div class="page-section glass glow-border" id="contributionCalendarSection">' +
+        return '<div class="page-section glass glow-border' + (fullHeight ? ' h-100' : '') + '" id="contributionCalendarSection">' +
             '<div class="section-head"><div><h2 class="section-title">提交日历</h2><div class="section-sub">' + esc(calendar.year) + ' 年 · 共 ' + esc(calendar.total) + ' 个片段 · 活跃 ' + esc(calendar.activeDays) + ' 天</div></div></div>' +
             '<div class="calendar-scroll"><div class="calendar-inner" style="--calendar-weeks: ' + calendar.weeks.length + ';"><div class="calendar-months" aria-hidden="true">' + monthSpans + '</div>' +
             '<div class="calendar-body"><div class="calendar-weekdays" aria-hidden="true">' + weekdays + '</div>' +
             '<div class="calendar-grid" role="group" aria-label="' + esc(calendar.year) + ' 年提交日历">' + cells + '</div></div></div></div>' +
             '<div class="calendar-footer"><div class="calendar-detail" id="calendarDetail" aria-live="polite" title="' + esc(calendar.selectedDetail) + '">' + esc(calendar.selectedDetail) + '</div>' +
             '<div class="calendar-legend" aria-hidden="true"><span>少</span><i class="calendar-swatch level-0"></i><i class="calendar-swatch level-1"></i><i class="calendar-swatch level-2"></i><i class="calendar-swatch level-3"></i><i class="calendar-swatch level-4"></i><span>多</span></div></div>' +
-            '<div class="small text-muted mt-2 d-md-none">左右滑动日历查看全年.</div>' +
-        '</div></div></div>';
+            '<div class="small text-muted mt-2">左右滑动日历查看全年.</div>' +
+        '</div>';
     }
 
     function bindCalendarEvents() {
@@ -2137,23 +2138,22 @@
         });
     }
 
-    function contributionCategoriesHtml(view) {
+    function contributionCategoriesHtml(view, hasRightColumn) {
         if (!view.categories.length) return '';
         const rows = view.categories.map(function (row) {
             return '<div class="contribution-category-row"><div class="contribution-category-head"><span>' + esc(row.label) + '</span>' +
                 '<span class="contribution-category-values">' + esc(row.savedDisplay) + ' · 被跳过 ' + esc(row.skipsDisplay) + ' 次</span></div>' +
                 '<div class="contribution-category-bar" aria-hidden="true"><i style="width: ' + row.widthPct + '%"></i></div></div>';
         }).join('');
-        return '<div class="col-12 ' + (view.trend.bars.length ? 'col-lg-5' : '') + ' min-w-0"><div class="page-section glass glow-border h-100">' +
+        return '<div class="col-12 ' + (hasRightColumn ? 'col-lg-5' : '') + ' min-w-0"><div class="page-section glass glow-border h-100">' +
             '<div class="section-head"><div><h2 class="section-title">' + esc(view.categoryTitle) + '</h2>' +
             (view.categoryRange ? '<div class="section-sub">' + esc(view.categoryRange) + ' · 按节省时长</div>' : '') +
             '</div></div><div class="contribution-category-list">' + rows + '</div></div></div>';
     }
 
-    function contributionTrendHtml(view) {
+    function contributionTrendHtml(view, fullHeight) {
         const trend = view.trend;
         if (!trend.bars.length) return '';
-        const colClass = view.categories.length ? 'col-lg-7' : '';
         const bars = trend.bars.map(function (bar) {
             return '<i class="trend-bar' + (!bar.hasData ? ' is-empty' : '') + (bar.isToday ? ' is-today' : '') +
                 '" style="height: ' + bar.heightPct + '%" title="' + esc(bar.tooltip) + '"></i>';
@@ -2163,10 +2163,10 @@
                 '<div class="trend-axis"><span>' + esc(trend.start) + '</span><span>' + esc(trend.end) + '</span></div></div>' +
                 '<div class="small text-muted mt-2">柱高表示每日节省时长; 浅色柱为暂无数据日期.</div>'
             : '<div class="empty-state">近 90 天暂无收获数据.</div>';
-        return '<div class="col-12 ' + colClass + ' min-w-0"><div class="page-section glass glow-border h-100">' +
+        return '<div class="page-section glass glow-border' + (fullHeight ? ' h-100' : '') + '">' +
             '<div class="section-head"><div><h2 class="section-title">近 90 天收获趋势</h2>' +
             (trend.hasData ? '<div class="section-sub">' + esc(trend.start) + ' 至 ' + esc(trend.end) + ' · 合计节省 ' + esc(trend.totalSaved) + ' · 被跳过 ' + esc(fmtNumber(trend.totalSkips)) + ' 次</div>' : '') +
-            '</div></div>' + body + '</div></div>';
+            '</div></div>' + body + '</div>';
     }
 
     function contributionSectionsHtml(view) {
@@ -2175,11 +2175,16 @@
         if (view.hasSections) {
             const top = contributionTopHtml(view);
             if (top) parts.push(top);
-            const calendar = contributionCalendarHtml(view.calendar);
-            if (calendar) parts.push(calendar);
-            const categories = contributionCategoriesHtml(view);
-            const trend = contributionTrendHtml(view);
-            if (categories || trend) parts.push('<div class="row layout-row">' + categories + trend + '</div>');
+            const hasTrend = Boolean(view.trend && view.trend.bars.length);
+            const hasCalendar = Boolean(view.calendar && view.calendar.weeks.length);
+            const hasRight = hasTrend || hasCalendar;
+            const categories = contributionCategoriesHtml(view, hasRight);
+            const trend = hasTrend ? contributionTrendHtml(view, !hasCalendar) : '';
+            const calendar = hasCalendar ? contributionCalendarHtml(view.calendar, !hasTrend) : '';
+            const rightCol = hasRight
+                ? '<div class="col-12 ' + (categories ? 'col-lg-7' : '') + ' min-w-0"><div class="contribution-right-stack">' + trend + calendar + '</div></div>'
+                : '';
+            if (categories || rightCol) parts.push('<div class="row layout-row">' + categories + rightCol + '</div>');
         }
         if (view.footnote) parts.push('<div class="small text-muted contribution-footnote">' + esc(view.footnote) + '</div>');
         return parts.join('');
