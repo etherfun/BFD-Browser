@@ -2044,8 +2044,7 @@
             '<colgroup><col class="top-col-rank"><col class="top-col-segment"><col class="top-col-skips"><col class="top-col-saved"><col class="top-col-actions"></colgroup>' +
             '<thead><tr><th scope="col" class="text-start">排名</th><th scope="col" class="text-start">片段</th><th scope="col" class="text-end">被跳过</th><th scope="col" class="text-end">节省时长</th><th scope="col" class="text-end">操作</th></tr></thead>' +
             '<tbody>' + rows + '</tbody></table></div></div>' +
-            '<div class="small text-muted mt-2">最多显示 10 条; 累计排行来自 historicalTopSegments, 近 7 日排行来自 topSegments.</div>' +
-            '<div class="small text-muted mt-1 d-md-none">左右滑动表格查看完整列.</div>';
+            '<div class="small text-muted mt-2 d-md-none">左右滑动表格查看完整列.</div>';
     }
 
     function contributionTopHtml(view) {
