@@ -153,9 +153,9 @@
                         <tr>
                             <th scope="col">排名</th>
                             <th scope="col">片段</th>
-                            <th scope="col" class="text-end">被跳过</th>
-                            <th scope="col" class="text-end">节省时长</th>
-                            <th scope="col" class="text-end">操作</th>
+                            <th scope="col">被跳过</th>
+                            <th scope="col">节省时长</th>
+                            <th scope="col">操作</th>
                         </tr>
                     </thead>
                     <tbody>
@@ -171,9 +171,9 @@
                                 {% if segment.title %}<div class="submission-title" title="{{ segment.title }}">{{ segment.title }}</div>{% endif %}
                                 <div class="top-segment-meta">{% if segment.part %}P{{ segment.part }} · {% endif %}{{ segment.start_display }}–{{ segment.end_display }} · {{ segment.category_display }}</div>
                             </td>
-                            <td class="text-nowrap text-end top-num">{{ segment.skips_display }}</td>
-                            <td class="text-nowrap text-end top-num">{{ segment.saved_display }}</td>
-                            <td class="text-nowrap text-end">
+                            <td class="text-nowrap top-num">{{ segment.skips_display }}</td>
+                            <td class="text-nowrap top-num">{{ segment.saved_display }}</td>
+                            <td class="text-nowrap">
                                 <div class="submission-actions">
                                     <button type="button" class="clip" data-value="{{ segment.uuid }}" title="复制片段 UUID" aria-label="复制片段 UUID"><svg class="icon" aria-hidden="true"><use href="#i-copy"></use></svg></button>
                                     <a href="{% url 'uuid' segment.uuid %}" class="cell-link" title="查看片段详情" aria-label="查看片段详情"><svg class="icon" aria-hidden="true"><use href="#i-external"></use></svg></a>
