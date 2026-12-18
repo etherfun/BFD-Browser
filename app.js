@@ -2043,8 +2043,7 @@
         return '<div class="table-container"><div class="table-responsive" tabindex="0"><table class="table table-hover modern-table align-middle top-segments-table">' +
             '<colgroup><col class="top-col-rank"><col class="top-col-segment"><col class="top-col-skips"><col class="top-col-saved"><col class="top-col-actions"></colgroup>' +
             '<thead><tr><th scope="col" class="text-start">排名</th><th scope="col" class="text-start">片段</th><th scope="col" class="text-end">被跳过</th><th scope="col" class="text-end">节省时长</th><th scope="col" class="text-end">操作</th></tr></thead>' +
-            '<tbody>' + rows + '</tbody></table></div></div>' +
-            '<div class="small text-muted mt-2 d-md-none">左右滑动表格查看完整列.</div>';
+            '<tbody>' + rows + '</tbody></table></div></div>';
     }
 
     function contributionTopHtml(view) {
@@ -2122,7 +2121,6 @@
             '<div class="calendar-grid" role="group" aria-label="' + esc(calendar.year) + ' 年提交日历">' + cells + '</div></div></div></div>' +
             '<div class="calendar-footer"><div class="calendar-detail" id="calendarDetail" aria-live="polite" title="' + esc(calendar.selectedDetail) + '">' + esc(calendar.selectedDetail) + '</div>' +
             '<div class="calendar-legend" aria-hidden="true"><span>少</span><i class="calendar-swatch level-0"></i><i class="calendar-swatch level-1"></i><i class="calendar-swatch level-2"></i><i class="calendar-swatch level-3"></i><i class="calendar-swatch level-4"></i><span>多</span></div></div>' +
-            '<div class="small text-muted mt-2">左右滑动日历查看全年.</div>' +
         '</div>';
     }
 
@@ -2170,8 +2168,7 @@
         }).join('');
         const body = trend.hasData
             ? '<div class="trend-chart"><div class="trend-bars" role="img" aria-label="近 90 天每日节省时长趋势, 合计节省 ' + esc(trend.totalSaved) + ', 被跳过 ' + esc(fmtNumber(trend.totalSkips)) + ' 次">' + bars + '</div>' +
-                '<div class="trend-axis"><span>' + esc(trend.start) + '</span><span>' + esc(trend.end) + '</span></div></div>' +
-                '<div class="small text-muted mt-2">柱高表示每日节省时长; 浅色柱为暂无数据日期.</div>'
+                '<div class="trend-axis"><span>' + esc(trend.start) + '</span><span>' + esc(trend.end) + '</span></div></div>'
             : '<div class="empty-state">近 90 天暂无收获数据.</div>';
         return '<div class="page-section glass glow-border' + (fullHeight ? ' h-100' : '') + '">' +
             '<div class="section-head"><div><h2 class="section-title">近 90 天收获趋势</h2>' +
@@ -2196,7 +2193,6 @@
                 : '';
             if (categories || rightCol) parts.push('<div class="row layout-row">' + categories + rightCol + '</div>');
         }
-        if (view.footnote) parts.push('<div class="small text-muted contribution-footnote">' + esc(view.footnote) + '</div>');
         return parts.join('');
     }
 
