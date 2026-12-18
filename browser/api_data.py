@@ -307,14 +307,16 @@ def _impact_text(entry: dict | None) -> str:
     return text
 
 
-def _day_level(count: int) -> int:
-    if count <= 0:
+def _day_level(count: int, max_count: int) -> int:
+    """Scale a day's submission count into 0..4 relative to the year's peak."""
+    if count <= 0 or max_count <= 0:
         return 0
-    if count <= 2:
+    ratio = count / max_count
+    if ratio <= 0.25:
         return 1
-    if count <= 5:
+    if ratio <= 0.5:
         return 2
-    if count <= 9:
+    if ratio <= 0.75:
         return 3
     return 4
 
@@ -349,6 +351,11 @@ def _build_calendar(
 
     first_day = datetime.date(year, 1, 1)
     last_day = datetime.date(year, 12, 31)
+    year_prefix = f'{year:04d}-'
+    max_count = max(
+        (value for date_text, value in counts.items() if date_text.startswith(year_prefix)),
+        default=0,
+    )
     cells: list[CalendarDay | None] = [None] * first_day.weekday()
     total = 0
     active_days = 0
@@ -378,7 +385,7 @@ def _build_calendar(
         cells.append(CalendarDay(
             date=date_text,
             count=count,
-            level=_day_level(count),
+            level=_day_level(count, max_count),
             is_future=is_future,
             is_today=is_today,
             tooltip=tooltip,

@@ -1637,7 +1637,9 @@ class BrowserViewTests(SimpleTestCase):
         self.assertContains(response, 'href="/video/BV1lifeSkips1/"')
         self.assertContains(response, f'href="/uuid/{"5" * 8}-5555-4555-8555-555555555555/"')
         self.assertContains(response, 'data-date=', count=365)
-        self.assertContains(response, 'calendar-day level-1 is-today is-selected')
+        self.assertContains(response, 'calendar-day level-4" data-calendar-day data-date="2026-12-14"')
+        self.assertContains(response, 'calendar-day level-3 is-today is-selected')
+        self.assertContains(response, 'calendar-day level-2" data-calendar-day data-date="2026-12-01"')
         self.assertContains(response, 'class="trend-bar is-empty"')
         self.assertContains(response, 'class="trend-bar is-today"')
         self.assertEqual(self.api.contribution_stats_calls, [
