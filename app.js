@@ -1805,6 +1805,13 @@
             const todayText = today || isoDateUtc(todayDate);
             const firstDay = new Date(Date.UTC(year, 0, 1));
             const lastDay = new Date(Date.UTC(year, 11, 31));
+            const yearPrefix = String(year).padStart(4, '0') + '-';
+            let maxCount = 0;
+            Object.keys(countMap).forEach(function (dateKey) {
+                if (dateKey.indexOf(yearPrefix) === 0 && countMap[dateKey] > maxCount) {
+                    maxCount = countMap[dateKey];
+                }
+            });
             const offset = (firstDay.getUTCDay() + 6) % 7;
             const cells = [];
             for (let i = 0; i < offset; i += 1) cells.push(null);
@@ -1822,7 +1829,11 @@
                 }
                 const isFuture = time > todayDate.getTime();
                 const isToday = time === todayDate.getTime();
-                const level = count <= 0 ? 0 : count <= 2 ? 1 : count <= 5 ? 2 : count <= 9 ? 3 : 4;
+                let level = 0;
+                if (count > 0 && maxCount > 0) {
+                    const ratio = count / maxCount;
+                    level = ratio <= 0.25 ? 1 : ratio <= 0.5 ? 2 : ratio <= 0.75 ? 3 : 4;
+                }
                 const impactText = contributionImpactText(impact.byDate[date]);
                 let tooltip;
                 let detail;
