@@ -149,17 +149,10 @@
             <div class="table-container">
                 <div class="table-responsive" tabindex="0">
                 <table class="table table-hover modern-table align-middle top-segments-table">
-                    <colgroup>
-                        <col class="top-col-rank">
-                        <col class="top-col-segment">
-                        <col class="top-col-skips">
-                        <col class="top-col-saved">
-                        <col class="top-col-actions">
-                    </colgroup>
                     <thead>
                         <tr>
-                            <th scope="col" class="text-start">排名</th>
-                            <th scope="col" class="text-start">片段</th>
+                            <th scope="col">排名</th>
+                            <th scope="col">片段</th>
                             <th scope="col" class="text-end">被跳过</th>
                             <th scope="col" class="text-end">节省时长</th>
                             <th scope="col" class="text-end">操作</th>
@@ -168,8 +161,8 @@
                     <tbody>
                         {% for segment in top_segments %}
                         <tr>
-                            <td class="text-nowrap text-start top-rank">#{{ forloop.counter }}</td>
-                            <td class="submission-video text-start">
+                            <td class="text-nowrap top-rank">#{{ forloop.counter }}</td>
+                            <td class="submission-video">
                                 {% if segment.video_linkable %}
                                 <a href="{% url 'video' segment.video_id %}">{{ segment.video_id }}</a>
                                 {% else %}
