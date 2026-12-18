@@ -192,7 +192,6 @@
                 </table>
                 </div>
             </div>
-            <div class="small text-muted mt-2 d-md-none">左右滑动表格查看完整列.</div>
             {% else %}
             <div class="empty-state">{{ top_empty_text }}</div>
             {% endif %}
@@ -243,7 +242,6 @@
                     </div>
                     <div class="trend-axis"><span>{{ user.contribution.trend_start }}</span><span>{{ user.contribution.trend_end }}</span></div>
                 </div>
-                <div class="small text-muted mt-2">柱高表示每日节省时长; 浅色柱为暂无数据日期.</div>
                 {% else %}
                 <div class="empty-state">近 90 天暂无收获数据.</div>
                 {% endif %}
@@ -282,7 +280,6 @@
                     <div class="calendar-detail" id="calendarDetail" aria-live="polite" title="{{ user.contribution.calendar_today_detail }}">{{ user.contribution.calendar_today_detail }}</div>
                     <div class="calendar-legend" aria-hidden="true"><span>少</span><i class="calendar-swatch level-0"></i><i class="calendar-swatch level-1"></i><i class="calendar-swatch level-2"></i><i class="calendar-swatch level-3"></i><i class="calendar-swatch level-4"></i><span>多</span></div>
                 </div>
-                <div class="small text-muted mt-2">左右滑动日历查看全年.</div>
             </div>
             {% endif %}
         </div>
@@ -290,9 +287,6 @@
     {% endif %}
 </div>
 {% endif %}
-{% endif %}
-{% if user.contribution and user.contribution.footnote %}
-<div class="small text-muted contribution-footnote">{{ user.contribution.footnote }}</div>
 {% endif %}
 
 {% if user.recent_submissions %}

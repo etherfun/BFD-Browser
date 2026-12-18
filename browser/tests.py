@@ -1624,14 +1624,15 @@ class BrowserViewTests(SimpleTestCase):
             '合计节省 1 小时',
             '被跳过 30 次',
             '2026-12-13: 暂无数据',
-            '贡献数据来自 contributionStats.',
-            '数据更新于 2026-12-15 13:00 (Asia/Shanghai).',
         ):
             self.assertContains(response, text)
         self.assertNotContains(response, '贡献概览')
         self.assertNotContains(response, '累计提交')
         self.assertNotContains(response, '累计节省')
         self.assertNotContains(response, '累计被跳过')
+        self.assertNotContains(response, '贡献数据来自 contributionStats.')
+        self.assertNotContains(response, '柱高表示每日节省时长')
+        self.assertNotContains(response, '左右滑动日历查看全年')
         self.assertContains(response, '?rankRange=week&amp;rankSort=bySkips')
         self.assertContains(response, '?rankRange=lifetime&amp;rankSort=bySavedMs')
         self.assertContains(response, 'href="/video/BV1lifeSkips1/"')
