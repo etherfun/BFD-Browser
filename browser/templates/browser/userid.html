@@ -5,19 +5,20 @@
 {% endblock head %}
 {% block body %}
 <div class="page-section glass glow-border hero-section">
-    <div class="hero-label">用户 ID</div>
-    <h1 class="hero-title">{{ user.user_id }}{% if user.vip %}<span class="ms-1" title="VIP">👑</span>{% endif %}</h1>
+    {% if user.has_custom_username %}
+    <div class="hero-label">用户名</div>
+    <h1 class="hero-title">{{ user.user_name }}{% if user.vip %}<span class="ms-1" title="VIP">👑</span>{% endif %}</h1>
     <div class="hero-meta">
         <div class="hero-meta-item">
             <span class="hero-icon"><svg class="icon" aria-hidden="true"><use href="#i-user"></use></svg></span>
-            <span>用户名</span>
-            {% if user.has_custom_username %}
-            <a href="{% url 'username' user.user_name %}">{{ user.user_name }}</a>
-            {% else %}
-            <span>—</span>
-            {% endif %}
+            <span>用户 ID</span>
+            <span>{{ user.user_id }}</span>
         </div>
     </div>
+    {% else %}
+    <div class="hero-label">用户 ID</div>
+    <h1 class="hero-title">{{ user.user_id }}{% if user.vip %}<span class="ms-1" title="VIP">👑</span>{% endif %}</h1>
+    {% endif %}
 </div>
 
 <div class="row layout-row">

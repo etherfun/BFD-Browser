@@ -252,16 +252,15 @@
         .theme-toggle {
             display: inline-flex;
             align-items: center;
-            gap: 6px;
-            padding: 7px 11px;
+            justify-content: center;
+            width: 32px;
+            height: 32px;
+            padding: 0;
             border-radius: 999px;
             border: 1px solid var(--border);
             background: color-mix(in oklab, var(--surface-2) 82%, transparent);
             color: var(--muted);
-            font-size: .8rem;
-            font-weight: 550;
-            line-height: 1.2;
-            white-space: nowrap;
+            line-height: 1;
             transition: color .18s ease, border-color .18s ease, background .18s ease;
         }
 
@@ -1982,8 +1981,7 @@
             .brand-name { font-size: .95rem; }
             .brand-sub { display: none; }
             .app-nav-link { padding: 6px 8px; font-size: .8rem; }
-            .theme-toggle { padding: 6px 8px; }
-            .theme-toggle span { display: none; }
+            .theme-toggle { width: 30px; height: 30px; }
             .page-section { padding: 14px 14px; border-radius: 15px; }
             .hero-section { padding: 16px 14px; }
             .guide-grid { grid-template-columns: 1fr; }
@@ -2048,7 +2046,7 @@
                     </a>
                     <button class="theme-toggle" id="darkmode" type="button" title="切换暗色 / 亮色模式"
                         aria-label="切换暗色 / 亮色模式">
-                        <svg class="icon" aria-hidden="true"><use href="#i-theme"></use></svg><span>切换主题</span>
+                        <svg class="icon" aria-hidden="true"><use href="#i-theme"></use></svg>
                     </button>
                 </div>
             </nav>
