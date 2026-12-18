@@ -2029,8 +2029,8 @@
             const meta = (segment.part ? 'P' + segment.part + ' · ' : '') +
                 fmtTimecode(segment.startTime) + '–' + fmtTimecode(segment.endTime) + ' · ' + categoryLabel(segment.category);
             return '<tr>' +
-                '<td class="text-nowrap text-start top-rank">#' + (index + 1) + '</td>' +
-                '<td class="submission-video text-start">' + videoCell +
+                '<td class="text-nowrap top-rank">#' + (index + 1) + '</td>' +
+                '<td class="submission-video">' + videoCell +
                     (title ? '<div class="submission-title" title="' + esc(title) + '">' + esc(title) + '</div>' : '') +
                     '<div class="top-segment-meta">' + esc(meta) + '</div></td>' +
                 '<td class="text-nowrap text-end top-num">' + esc(fmtNumber(segment.skips)) + '</td>' +
@@ -2041,8 +2041,7 @@
                 '</div></td></tr>';
         }).join('');
         return '<div class="table-container"><div class="table-responsive" tabindex="0"><table class="table table-hover modern-table align-middle top-segments-table">' +
-            '<colgroup><col class="top-col-rank"><col class="top-col-segment"><col class="top-col-skips"><col class="top-col-saved"><col class="top-col-actions"></colgroup>' +
-            '<thead><tr><th scope="col" class="text-start">排名</th><th scope="col" class="text-start">片段</th><th scope="col" class="text-end">被跳过</th><th scope="col" class="text-end">节省时长</th><th scope="col" class="text-end">操作</th></tr></thead>' +
+            '<thead><tr><th scope="col">排名</th><th scope="col">片段</th><th scope="col" class="text-end">被跳过</th><th scope="col" class="text-end">节省时长</th><th scope="col" class="text-end">操作</th></tr></thead>' +
             '<tbody>' + rows + '</tbody></table></div></div>';
     }
 
