@@ -2033,15 +2033,15 @@
                 '<td class="submission-video">' + videoCell +
                     (title ? '<div class="submission-title" title="' + esc(title) + '">' + esc(title) + '</div>' : '') +
                     '<div class="top-segment-meta">' + esc(meta) + '</div></td>' +
-                '<td class="text-nowrap text-end top-num">' + esc(fmtNumber(segment.skips)) + '</td>' +
-                '<td class="text-nowrap text-end top-num">' + esc(fmtSavedMs(segment.savedMs)) + '</td>' +
-                '<td class="text-nowrap text-end"><div class="submission-actions">' +
+                '<td class="text-nowrap top-num">' + esc(fmtNumber(segment.skips)) + '</td>' +
+                '<td class="text-nowrap top-num">' + esc(fmtSavedMs(segment.savedMs)) + '</td>' +
+                '<td class="text-nowrap"><div class="submission-actions">' +
                     '<button type="button" class="clip" data-value="' + esc(segment.uuid) + '" title="复制片段 UUID" aria-label="复制片段 UUID">' + icon('copy') + '</button>' +
                     '<a href="' + esc(buildHash('uuid/' + encodeURIComponent(segment.uuid))) + '" class="cell-link" title="查看片段详情" aria-label="查看片段详情">' + icon('external') + '</a>' +
                 '</div></td></tr>';
         }).join('');
         return '<div class="table-container"><div class="table-responsive" tabindex="0"><table class="table table-hover modern-table align-middle top-segments-table">' +
-            '<thead><tr><th scope="col">排名</th><th scope="col">片段</th><th scope="col" class="text-end">被跳过</th><th scope="col" class="text-end">节省时长</th><th scope="col" class="text-end">操作</th></tr></thead>' +
+            '<thead><tr><th scope="col">排名</th><th scope="col">片段</th><th scope="col">被跳过</th><th scope="col">节省时长</th><th scope="col">操作</th></tr></thead>' +
             '<tbody>' + rows + '</tbody></table></div></div>';
     }
 
