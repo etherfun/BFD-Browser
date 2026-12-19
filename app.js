@@ -531,7 +531,7 @@
             await renderVideoRoute(route, token);
             return;
         }
-        if (route.name === 'user') {
+        if (route.name === 'userid') {
             await renderUserRoute(route, token);
             return;
         }
@@ -802,7 +802,7 @@
         const body = rows.map(function (row) {
             return '<tr>' +
                 '<td class="text-nowrap">#' + esc(row.rank) + '</td>' +
-                '<td><a href="' + esc(buildHash('user/' + encodeURIComponent(row.userId))) + '">' + esc(row.displayName) + '</a></td>' +
+                '<td><a href="' + esc(buildHash('userid/' + encodeURIComponent(row.userId))) + '">' + esc(row.displayName) + '</a></td>' +
                 '<td class="text-nowrap text-end">' + esc(fmtNumber(row.submissions)) + '</td>' +
                 '<td class="text-nowrap text-end">' + esc(fmtNumber(row.skips)) + '</td>' +
                 '<td class="text-nowrap text-end">' + esc(row.savedDays) + '</td>' +
@@ -983,7 +983,7 @@
                 } else if (kind === 'username') {
                     navigate(buildHash('username/' + encodeURIComponent(value)));
                 } else if (kind === 'userid') {
-                    navigate(buildHash('user/' + encodeURIComponent(value)));
+                    navigate(buildHash('userid/' + encodeURIComponent(value)));
                 } else if (kind === 'uuid') {
                     navigate(buildHash('uuid/' + encodeURIComponent(value)));
                 }
@@ -1361,35 +1361,11 @@
         };
     }
 
-    function lockDetailsHtml(lockGroups) {
-        const rows = [];
-        const groups = [
-            ['跳过', lockGroups && lockGroups.skip],
-            ['静音', lockGroups && lockGroups.mute],
-            ['全视频', lockGroups && lockGroups.full],
-        ];
-        groups.forEach(function (entry) {
-            const label = entry[0];
-            const locks = entry[1];
-            if (locks && locks.length) {
-                rows.push('<div>' + esc(label) + ': ' + lockValueHtml(locks) + '</div>');
-            }
-        });
-        return rows.length ? rows.join('') : '<span>—</span>';
-    }
-
-    function hiddenDetailText(summary) {
-        if (!summary || !summary.hiddenCount) return '—';
-        return '接口标记 ' + summary.hiddenFlagCount + ' · 未在 skipSegments 返回 ' + summary.missingFromSkipCount;
-    }
-
     function updateVideoSummaryTiles(summary) {
         const hiddenEl = document.getElementById('video-hidden-count');
         if (hiddenEl) hiddenEl.textContent = String(summary.hiddenCount);
         const lockedEl = document.getElementById('video-locked-count');
         if (lockedEl) lockedEl.textContent = String(summary.lockedCount);
-        const hiddenDetailEl = document.getElementById('video-hidden-detail');
-        if (hiddenDetailEl) hiddenDetailEl.textContent = hiddenDetailText(summary);
     }
 
     function videoInfoHtml(totalSubmissions, currentFilterCount, lockGroups, summary, showZeroAlert) {
@@ -1403,8 +1379,6 @@
                 '<div class="user-stat-tile"><div class="user-stat-label">当前筛选</div><div class="user-stat-value" id="video-current-count">' + esc(currentFilterCount) + '</div></div>' +
                 '<div class="user-stat-tile"><div class="user-stat-label">被隐藏的片段</div><div class="user-stat-value" id="video-hidden-count">' + esc(stats.hiddenCount) + '</div></div>' +
                 '<div class="user-stat-tile"><div class="user-stat-label">被固定的片段</div><div class="user-stat-value" id="video-locked-count">' + esc(stats.lockedCount) + '</div></div>' +
-                '<div class="user-stat-tile"><div class="user-stat-label">隐藏详情</div><div class="user-stat-value" id="video-hidden-detail">' + esc(hiddenDetailText(stats)) + '</div></div>' +
-                '<div class="user-stat-tile"><div class="user-stat-label">固定详情</div><div class="user-stat-value">' + lockDetailsHtml(lockGroups) + '</div></div>' +
             '</div>';
     }
 
@@ -1476,7 +1450,7 @@
               '</div>'
             : (userId
                 ? '<div class="cell-grid">' +
-                    '<textarea class="form-control" name="UserID" readonly aria-label="用户 ID">' + esc(userId) + '</textarea>' +
+                    '<textarea class="form-control userid" name="UserID" readonly aria-label="用户 ID">' + esc(userId) + '</textarea>' +
                     '<div class="cell-actions">' +
                         '<button type="button" class="clip" data-value="' + esc(userId) + '" title="复制" aria-label="复制用户 ID">' + icon('copy') + '</button>' +
                         '<a href="' + esc(buildHash('userid/' + encodeURIComponent(userId))) + '" class="cell-link" title="查看用户详情" aria-label="查看用户详情">' + icon('external') + '</a>' +
@@ -2524,7 +2498,7 @@
             };
         });
         const cards = matches.map(function (user) {
-            return '<a class="entity-link-card match-card" href="' + esc(buildHash('user/' + encodeURIComponent(user.id))) + '">' +
+            return '<a class="entity-link-card match-card" href="' + esc(buildHash('userid/' + encodeURIComponent(user.id))) + '">' +
                 '<span class="match-head"><span>' + esc(user.id) + '</span>' +
                     (user.vip ? '<span title="该用户为 VIP">👑</span>' : '') +
                     (user.customName ? '<span class="match-name">' + esc(user.customName) + '</span>' : '') +
@@ -2562,14 +2536,14 @@
             '<div class="user-stat-tile"><div class="user-stat-label">总提交</div><div class="user-stat-value">' + esc(asInt(info.segmentCount, 0)) + '</div></div>' +
             '<div class="user-stat-tile"><div class="user-stat-label">总跳过数</div><div class="user-stat-value">' + esc(asInt(info.viewCount, 0)) + '</div></div>' +
             '<div class="user-stat-tile"><div class="user-stat-label">节省时间</div><div class="user-stat-value">' + esc(fmtFixed(info.minutesSaved, 1)) + ' 分钟</div></div>' +
-            '<div class="user-stat-tile"><div class="user-stat-label">用户 ID</div><div class="user-stat-value"><a href="' + esc(buildHash('user/' + encodeURIComponent(id))) + '">' + esc(id) + '</a></div></div>' +
+            '<div class="user-stat-tile"><div class="user-stat-label">用户 ID</div><div class="user-stat-value"><a href="' + esc(buildHash('userid/' + encodeURIComponent(id))) + '">' + esc(id) + '</a></div></div>' +
         '</div>';
     }
 
     function submitterFallbackHtml(userId) {
         return '<div class="user-stats user-stats--zh">' +
             '<div class="user-stat-tile"><div class="user-stat-label">用户名</div><div class="user-stat-value">—</div></div>' +
-            '<div class="user-stat-tile"><div class="user-stat-label">用户 ID</div><div class="user-stat-value"><a href="' + esc(buildHash('user/' + encodeURIComponent(userId))) + '">' + esc(userId) + '</a></div></div>' +
+            '<div class="user-stat-tile"><div class="user-stat-label">用户 ID</div><div class="user-stat-value"><a href="' + esc(buildHash('userid/' + encodeURIComponent(userId))) + '">' + esc(userId) + '</a></div></div>' +
             '<div class="user-stat-tile"><div class="user-stat-label">VIP</div><div class="user-stat-value">否</div></div>' +
         '</div>' +
         '<p class="search-note">未获取到该用户的详细资料, 可点击用户 ID 查看.</p>';
@@ -2716,7 +2690,7 @@
                     '</div>' +
                     '<div class="hero-divider"></div>' +
                     '<div class="hero-meta-item"><span class="hero-icon">' + icon('user') + '</span><span>用户</span>' +
-                        '<a href="' + esc(buildHash('user/' + encodeURIComponent(userId))) + '">' + esc(userId) + '</a>' +
+                        '<a href="' + esc(buildHash('userid/' + encodeURIComponent(userId))) + '">' + esc(userId) + '</a>' +
                         (submitterVip ? '<span title="该用户为 VIP">👑</span>' : '') +
                     '</div>' +
                 '</div>' +
