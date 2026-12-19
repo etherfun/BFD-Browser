@@ -2793,6 +2793,8 @@
         if (token !== currentToken) return;
 
         const submitterVip = Boolean(submitter && asInt(submitter.vip, 0) !== 0);
+        const submitterRawName = submitter ? asText(submitter.userName) : '';
+        const submitterDisplayName = submitterRawName && submitterRawName !== userId ? submitterRawName : userId;
         const player = isBvid(videoId)
             ? playerHtml(videoId)
             : '<div class="empty-state">该片段所属视频无法嵌入播放.</div>';
@@ -2806,11 +2808,6 @@
         const submitterCard = submitter
             ? '<div class="section-head"><h2 class="section-title">提交者</h2></div>' + useridDetailsHtml(submitter)
             : '<div class="section-head"><h2 class="section-title">提交者</h2></div>' + submitterFallbackHtml(userId);
-        const userChoices = buildUserChoices(pageData.allSegments || pageData.segments, pageData.summaries || summaries);
-        const tableHtml = linkable
-            ? filterCardHtml(filters, userChoices) + '<div id="segmentArea">' + segmentAreaHtml(pageData, state.page, totalPages, pageData.totalCount, basePath, filters, summaries, state.activeUuids) + '</div>'
-            : '';
-
         setApp(
             '<div class="page-section glass glow-border hero-section uuid-hero">' +
                 '<div class="hero-label">片段</div>' +
@@ -2821,7 +2818,7 @@
                     '</div>' +
                     '<div class="hero-divider"></div>' +
                     '<div class="hero-meta-item"><span class="hero-icon">' + icon('user') + '</span><span>用户</span>' +
-                        '<a href="' + esc(buildHash('userid/' + encodeURIComponent(userId))) + '">' + esc(userId) + '</a>' +
+                        '<a href="' + esc(buildHash('userid/' + encodeURIComponent(userId))) + '">' + esc(submitterDisplayName) + '</a>' +
                         (submitterVip ? '<span title="该用户为 VIP">👑</span>' : '') +
                     '</div>' +
                 '</div>' +
@@ -2833,26 +2830,8 @@
             '<div class="row layout-row">' +
                 '<div class="col-12 col-lg-6"><div class="page-section glass glow-border h-100">' + videoDetails + '</div></div>' +
                 '<div class="col-12 col-lg-6"><div class="page-section glass glow-border h-100">' + submitterCard + '</div></div>' +
-            '</div>' +
-            tableHtml
+            '</div>'
         );
-
-        if (linkable) {
-            const area = document.getElementById('segmentArea');
-            setFilterError(pageData.filterError);
-            bindPagination(area, state, loadPage);
-            bindFilterEvents({ state: state, basePath: basePath, area: area, loadPage: loadPage });
-            if (totalPages > 1 || (pageData.totalCount > 0 && state.page > 1)) {
-                history.replaceState(null, '', buildFilterHash(basePath, state.filters, state.page));
-            }
-        }
-
-        async function loadPage(page) {
-            if (!linkable) return;
-            state.page = Math.max(1, page);
-            history.pushState(null, '', buildFilterHash(basePath, state.filters, state.page));
-            await loadSegmentTable({ state: state, area: document.getElementById('segmentArea'), token: token, basePath: basePath, loadPage: loadPage });
-        }
     }
 
     /* ------------------------------------------------------------------ */
