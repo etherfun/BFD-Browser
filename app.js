@@ -1218,7 +1218,32 @@
         }).join('');
     }
 
-    function filterCardHtml(filters) {
+    function buildUserChoices(segments, summaries) {
+        const users = new Map();
+        (Array.isArray(segments) ? segments : []).forEach(function (raw) {
+            const userId = asText(raw && raw.userID);
+            if (!userId) return;
+            const summary = summaries ? summaries[userId] : null;
+            const customName = summary && summary.customName ? summary.customName : '';
+            const label = customName || userId;
+            if (!users.has(userId) || (users.get(userId) === userId && customName)) {
+                users.set(userId, label);
+            }
+        });
+        return Array.from(users.entries()).sort(function (a, b) {
+            const cmp = a[1].toLowerCase().localeCompare(b[1].toLowerCase());
+            return cmp !== 0 ? cmp : a[0].localeCompare(b[0]);
+        });
+    }
+
+    function userOptionsHtml(choices, selected) {
+        const opts = [['', '全部']].concat(Array.isArray(choices) ? choices : []);
+        return opts.map(function (item) {
+            return '<option value="' + esc(item[0]) + '"' + (selected === item[0] ? ' selected' : '') + '>' + esc(item[1]) + '</option>';
+        }).join('');
+    }
+
+    function filterCardHtml(filters, userChoices) {
         return '<div class="page-section glass glow-border">' +
             '<div class="section-head"><h2 class="section-title">条件筛选</h2></div>' +
             '<div id="filterError" role="alert"></div>' +
@@ -1235,7 +1260,7 @@
                     '<div class="filter-field"><label class="form-label" for="filter-locked">固定</label><select name="locked" id="filter-locked" class="form-select">' + statusOptionsHtml('locked', filters.locked) + '</select></div>' +
                     '<div class="filter-field"><label class="form-label" for="filter-hidden">隐藏</label><select name="hidden" id="filter-hidden" class="form-select">' + statusOptionsHtml('hidden', filters.hidden) + '</select></div>' +
                     '<div class="filter-field"><label class="form-label" for="filter-ignored">被忽略</label><select name="ignored" id="filter-ignored" class="form-select">' + statusOptionsHtml('ignored', filters.ignored) + '</select></div>' +
-                    '<div class="filter-field"><label class="form-label" for="filter-user">提交用户</label><input type="text" name="user" id="filter-user" class="form-control" placeholder="用户名或用户 ID" value="' + esc(filters.user) + '"></div>' +
+                    '<div class="filter-field"><label class="form-label" for="filter-user">提交用户</label><select name="user" id="filter-user" class="form-select">' + userOptionsHtml(userChoices, filters.user) + '</select></div>' +
                 '</div>' +
                 '<div class="filter-actions">' +
                     '<button type="submit" class="btn btn-primary">筛选</button>' +
@@ -1712,6 +1737,12 @@
         const summaries = pageData.summaries || await resolveUserSummaries((pageData.segments || []).map(function (raw) { return raw.userID; }));
         if (token !== currentToken) return;
 
+        const statsSummaries = allPromise
+            ? await resolveUserSummaries(statsSegments.map(function (raw) { return raw.userID; }))
+            : summaries;
+        if (token !== currentToken) return;
+        const userChoices = buildUserChoices(statsSegments, statsSummaries);
+
         setApp(
             '<div class="page-section glass glow-border hero-section video-hero">' +
                 '<div class="hero-label">视频</div>' +
@@ -1725,7 +1756,7 @@
                     videoInfoHtml(totalSubmissions, pageData.totalCount, lockGroups, summarizeSegmentStates(statsSegments, state.activeUuids), true) +
                 '</div></div>' +
             '</div>' +
-            filterCardHtml(filters) +
+            filterCardHtml(filters, userChoices) +
             '<div id="segmentArea">' + segmentAreaHtml(pageData, state.page, totalPages, pageData.totalCount, basePath, filters, summaries, state.activeUuids) + '</div>'
         );
 
@@ -2774,8 +2805,9 @@
         const submitterCard = submitter
             ? '<div class="section-head"><h2 class="section-title">提交者</h2></div>' + useridDetailsHtml(submitter)
             : '<div class="section-head"><h2 class="section-title">提交者</h2></div>' + submitterFallbackHtml(userId);
+        const userChoices = buildUserChoices(pageData.allSegments || pageData.segments, pageData.summaries || summaries);
         const tableHtml = linkable
-            ? filterCardHtml(filters) + '<div id="segmentArea">' + segmentAreaHtml(pageData, state.page, totalPages, pageData.totalCount, basePath, filters, summaries, state.activeUuids) + '</div>'
+            ? filterCardHtml(filters, userChoices) + '<div id="segmentArea">' + segmentAreaHtml(pageData, state.page, totalPages, pageData.totalCount, basePath, filters, summaries, state.activeUuids) + '</div>'
             : '';
 
         setApp(
