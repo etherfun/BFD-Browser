@@ -1133,6 +1133,7 @@
             locked: '',
             hidden: '',
             ignored: '',
+            user: '',
         };
     }
 
@@ -1161,6 +1162,7 @@
             const raw = asText(query.get(key) || '').trim();
             if (raw === 'true' || raw === 'false') filters[key] = raw;
         });
+        filters.user = asText(query.get('user') || '').trim();
         return filters;
     }
 
@@ -1181,7 +1183,8 @@
             filters.maxViews.trim() ||
             filters.locked === 'true' || filters.locked === 'false' ||
             filters.hidden === 'true' || filters.hidden === 'false' ||
-            filters.ignored === 'true' || filters.ignored === 'false'
+            filters.ignored === 'true' || filters.ignored === 'false' ||
+            Boolean(asText(filters.user).trim())
         );
     }
 
@@ -1196,6 +1199,7 @@
         ['locked', 'hidden', 'ignored'].forEach(function (key) {
             if (filters[key] === 'true' || filters[key] === 'false') params.append(key, filters[key]);
         });
+        if (asText(filters.user).trim()) params.append('user', asText(filters.user).trim());
         if (page > 1) params.append('page', String(page));
         const query = params.toString();
         return '#/' + String(basePath).replace(/^\/+/, '') + (query ? '?' + query : '');
@@ -1231,6 +1235,7 @@
                     '<div class="filter-field"><label class="form-label" for="filter-locked">固定</label><select name="locked" id="filter-locked" class="form-select">' + statusOptionsHtml('locked', filters.locked) + '</select></div>' +
                     '<div class="filter-field"><label class="form-label" for="filter-hidden">隐藏</label><select name="hidden" id="filter-hidden" class="form-select">' + statusOptionsHtml('hidden', filters.hidden) + '</select></div>' +
                     '<div class="filter-field"><label class="form-label" for="filter-ignored">被忽略</label><select name="ignored" id="filter-ignored" class="form-select">' + statusOptionsHtml('ignored', filters.ignored) + '</select></div>' +
+                    '<div class="filter-field"><label class="form-label" for="filter-user">提交用户</label><input type="text" name="user" id="filter-user" class="form-control" placeholder="用户名或用户 ID" value="' + esc(filters.user) + '"></div>' +
                 '</div>' +
                 '<div class="filter-actions">' +
                     '<button type="submit" class="btn btn-primary">筛选</button>' +
@@ -1252,7 +1257,73 @@
             locked: asText(data.get('locked')),
             hidden: asText(data.get('hidden')),
             ignored: asText(data.get('ignored')),
+            user: asText(data.get('user')).trim(),
         };
+    }
+
+    const MAX_SEGMENT_PAGES = 50;
+
+    function sortSegmentsByStartTime(segments) {
+        return segments.slice().sort(function (a, b) {
+            const startDiff = asFloat(a && a.startTime) - asFloat(b && b.startTime);
+            if (startDiff !== 0) return startDiff;
+            const endDiff = asFloat(a && a.endTime) - asFloat(b && b.endTime);
+            if (endDiff !== 0) return endDiff;
+            return asInt(a && a.timeSubmitted, 0) - asInt(b && b.timeSubmitted, 0);
+        });
+    }
+
+    async function fetchAllSegments(videoId, baseParams) {
+        const allRaw = [];
+        const seenUuids = new Set();
+        let totalCount = 0;
+        for (let apiPage = 0; apiPage < MAX_SEGMENT_PAGES; apiPage += 1) {
+            const params = Object.assign({}, baseParams, { page: apiPage });
+            let data;
+            try {
+                data = await apiGet('searchSegments', params);
+            } catch (error) {
+                if (error instanceof ApiError && error.pageStatus === 404) {
+                    data = { segmentCount: 0, segments: [] };
+                } else {
+                    throw error;
+                }
+            }
+            if (!data || typeof data !== 'object') break;
+            const rawSegments = Array.isArray(data.segments) ? data.segments : [];
+            if (apiPage === 0) {
+                totalCount = Math.max(0, asInt(data.segmentCount, rawSegments.length));
+            }
+            if (!rawSegments.length) break;
+            let added = 0;
+            rawSegments.forEach(function (raw) {
+                if (!raw || typeof raw !== 'object') return;
+                const uuid = asText(raw.UUID);
+                if (uuid) {
+                    if (seenUuids.has(uuid)) return;
+                    seenUuids.add(uuid);
+                }
+                allRaw.push(raw);
+                added += 1;
+            });
+            if (added === 0) break;
+            if (totalCount && allRaw.length >= totalCount) break;
+            if (apiPage === 0 && totalCount === 0) break;
+            if (rawSegments.length < PAGE_SIZE && allRaw.length >= totalCount) break;
+        }
+        return sortSegmentsByStartTime(allRaw);
+    }
+
+    function filterSegmentsByUser(segments, query, summaries) {
+        const needle = asText(query).trim().toLowerCase();
+        if (!needle) return segments;
+        return segments.filter(function (raw) {
+            const userId = asText(raw && raw.userID);
+            if (userId.toLowerCase().indexOf(needle) >= 0) return true;
+            const summary = summaries ? summaries[userId] : null;
+            const customName = summary && summary.customName ? summary.customName : '';
+            return Boolean(customName && customName.toLowerCase().indexOf(needle) >= 0);
+        });
     }
 
     async function fetchSegmentPage(videoId, filters, page) {
@@ -1273,7 +1344,6 @@
         });
         const params = {
             videoID: videoId,
-            page: Math.max(0, page - 1),
             actionTypes: filters.actionTypes.length ? filters.actionTypes : ACTION_KEYS,
             minVotes: -9999,
         };
@@ -1285,34 +1355,26 @@
             if (filters[key] === 'true') params[key] = true;
             else if (filters[key] === 'false') params[key] = false;
         });
-        let data;
-        try {
-            data = await apiGet('searchSegments', params);
-        } catch (error) {
-            if (error instanceof ApiError && error.pageStatus === 404) data = { segmentCount: 0, segments: [] };
-            else throw error;
-        }
-        if (!data || typeof data !== 'object') data = { segmentCount: 0, segments: [] };
-        const segments = Array.isArray(data.segments) ? data.segments : [];
-        const totalCount = Math.max(0, asInt(data.segmentCount, segments.length));
+        const allSegments = await fetchAllSegments(videoId, params);
+        const summaries = await resolveUserSummaries(allSegments.map(function (raw) { return raw.userID; }));
+        const filtered = filterSegmentsByUser(allSegments, filters.user, summaries);
+        const totalCount = filtered.length;
+        const totalPages = Math.max(1, Math.ceil(totalCount / PAGE_SIZE));
+        const safePage = Math.min(Math.max(1, page), totalPages);
+        const start = (safePage - 1) * PAGE_SIZE;
         return {
-            segments: segments,
+            segments: filtered.slice(start, start + PAGE_SIZE),
+            allSegments: allSegments,
+            summaries: summaries,
             totalCount: totalCount,
+            page: safePage,
             filterError: errors.length ? '筛选参数无效: ' + errors.join('; ') + '.' : '',
         };
     }
 
     async function fetchTotalCount(videoId) {
-        let data;
-        try {
-            data = await apiGet('searchSegments', { videoID: videoId, page: 0, actionTypes: ACTION_KEYS, minVotes: -9999 });
-        } catch (error) {
-            if (error instanceof ApiError && error.pageStatus === 404) return 0;
-            throw error;
-        }
-        if (!data || typeof data !== 'object') return 0;
-        const segments = Array.isArray(data.segments) ? data.segments : [];
-        return Math.max(0, asInt(data.segmentCount, segments.length));
+        const allSegments = await fetchAllSegments(videoId, { videoID: videoId, actionTypes: ACTION_KEYS, minVotes: -9999 });
+        return allSegments.length;
     }
 
     async function fetchLockGroups(videoId) {
@@ -1346,9 +1408,12 @@
         let hiddenFlagCount = 0;
         let missingFromSkipCount = 0;
         let lockedCount = 0;
+        const contributors = new Set();
         items.forEach(function (raw) {
             const hidden = asInt(raw && raw.hidden, 0);
             const uuid = asText(raw && raw.UUID);
+            const userId = asText(raw && raw.userID);
+            if (userId) contributors.add(userId);
             if (hidden) {
                 hiddenFlagCount += 1;
             } else if (activeUuids && uuid && !activeUuids.has(uuid)) {
@@ -1363,6 +1428,7 @@
             hiddenFlagCount: hiddenFlagCount,
             missingFromSkipCount: missingFromSkipCount,
             lockedCount: lockedCount,
+            contributorCount: contributors.size,
         };
     }
 
@@ -1371,17 +1437,20 @@
         if (hiddenEl) hiddenEl.textContent = String(summary.hiddenCount);
         const lockedEl = document.getElementById('video-locked-count');
         if (lockedEl) lockedEl.textContent = String(summary.lockedCount);
+        const contributorEl = document.getElementById('video-contributor-count');
+        if (contributorEl) contributorEl.textContent = String(summary.contributorCount);
     }
 
     function videoInfoHtml(totalSubmissions, currentFilterCount, lockGroups, summary, showZeroAlert) {
-        const stats = summary || { hiddenCount: 0, hiddenFlagCount: 0, missingFromSkipCount: 0, lockedCount: 0 };
+        const stats = summary || { hiddenCount: 0, hiddenFlagCount: 0, missingFromSkipCount: 0, lockedCount: 0, contributorCount: 0 };
         return (showZeroAlert && totalSubmissions === 0
                 ? '<div class="alert alert-info mb-2" role="alert">当前视频还没有片段数据. 请确认视频 ID 是否正确, 或稍后再试.</div>'
                 : '') +
             '<div class="section-head"><h2 class="section-title">视频信息</h2></div>' +
             '<div class="user-stats video-stats">' +
-                '<div class="user-stat-tile"><div class="user-stat-label">提交数量</div><div class="user-stat-value">' + esc(totalSubmissions) + '</div></div>' +
+                '<div class="user-stat-tile user-stat-tile--span-2"><div class="user-stat-label">提交数量</div><div class="user-stat-value">' + esc(totalSubmissions) + '</div></div>' +
                 '<div class="user-stat-tile"><div class="user-stat-label">当前筛选</div><div class="user-stat-value" id="video-current-count">' + esc(currentFilterCount) + '</div></div>' +
+                '<div class="user-stat-tile"><div class="user-stat-label">提交用户数</div><div class="user-stat-value" id="video-contributor-count">' + esc(stats.contributorCount) + '</div></div>' +
                 '<div class="user-stat-tile"><div class="user-stat-label">被隐藏的片段</div><div class="user-stat-value" id="video-hidden-count">' + esc(stats.hiddenCount) + '</div></div>' +
                 '<div class="user-stat-tile"><div class="user-stat-label">被固定的片段</div><div class="user-stat-value" id="video-locked-count">' + esc(stats.lockedCount) + '</div></div>' +
             '</div>';
@@ -1555,12 +1624,11 @@
         }
         state.page = data.totalCount > 0 ? Math.min(state.page, totalPages) : 1;
         setFilterError(data.filterError);
-        const summaries = await resolveUserSummaries((data.segments || []).map(function (raw) { return raw.userID; }));
+        const summaries = data.summaries || await resolveUserSummaries((data.segments || []).map(function (raw) { return raw.userID; }));
         if (token !== currentToken || seq !== state.loadSeq) return;
         area.innerHTML = segmentAreaHtml(data, state.page, totalPages, data.totalCount, basePath, state.filters, summaries, state.activeUuids);
         const currentCountEl = document.getElementById('video-current-count');
         if (currentCountEl) currentCountEl.textContent = String(data.totalCount);
-        updateVideoSummaryTiles(summarizeSegmentStates(data.segments, state.activeUuids));
         bindPagination(area, state, loadPage);
     }
 
@@ -1614,16 +1682,20 @@
 
         let pageData;
         let lockGroups;
+        let statsSegments;
         let totalSubmissions;
         try {
             const pagePromise = fetchSegmentPage(videoId, filters, state.page);
             const lockPromise = fetchLockGroups(videoId);
             const activePromise = fetchActiveSegmentUuids(videoId);
-            const totalPromise = filtersActive(filters) ? fetchTotalCount(videoId) : null;
+            const allPromise = filtersActive(filters)
+                ? fetchAllSegments(videoId, { videoID: videoId, actionTypes: ACTION_KEYS, minVotes: -9999 })
+                : null;
             pageData = await pagePromise;
             lockGroups = await lockPromise;
             state.activeUuids = await activePromise;
-            totalSubmissions = filtersActive(filters) ? await totalPromise : pageData.totalCount;
+            statsSegments = allPromise ? await allPromise : (pageData.allSegments || pageData.segments);
+            totalSubmissions = statsSegments.length;
         } catch (error) {
             if (token !== currentToken) return;
             showApiErrorPage(error);
@@ -1634,19 +1706,10 @@
         if (pageData.totalCount > 0 && state.page > totalPages) {
             state.page = totalPages;
             history.replaceState(null, '', buildFilterHash(basePath, state.filters, state.page));
-            try {
-                pageData = await fetchSegmentPage(videoId, state.filters, state.page);
-            } catch (error) {
-                if (token !== currentToken) return;
-                showApiErrorPage(error);
-                return;
-            }
-            if (token !== currentToken) return;
-            totalPages = Math.max(1, Math.ceil(pageData.totalCount / PAGE_SIZE));
         }
         if (pageData.totalCount === 0) state.page = 1;
 
-        const summaries = await resolveUserSummaries((pageData.segments || []).map(function (raw) { return raw.userID; }));
+        const summaries = pageData.summaries || await resolveUserSummaries((pageData.segments || []).map(function (raw) { return raw.userID; }));
         if (token !== currentToken) return;
 
         setApp(
@@ -1657,9 +1720,9 @@
                 '</h1>' +
             '</div>' +
             '<div class="row layout-row">' +
-                '<div class="col-12 col-md-6 col-lg-5"><div class="page-section glass glow-border h-100">' + playerHtml(videoId) + '</div></div>' +
+                '<div class="col-12 col-md-6 col-lg-5"><div class="page-section glass glow-border h-100 video-player-card">' + playerHtml(videoId) + '</div></div>' +
                 '<div class="col-12 col-md-6 col-lg-7 min-w-0"><div class="page-section glass glow-border h-100">' +
-                    videoInfoHtml(totalSubmissions, pageData.totalCount, lockGroups, summarizeSegmentStates(pageData.segments, state.activeUuids), true) +
+                    videoInfoHtml(totalSubmissions, pageData.totalCount, lockGroups, summarizeSegmentStates(statsSegments, state.activeUuids), true) +
                 '</div></div>' +
             '</div>' +
             filterCardHtml(filters) +
@@ -2702,7 +2765,7 @@
             ? playerHtml(videoId)
             : '<div class="empty-state">该片段所属视频无法嵌入播放.</div>';
         const videoDetails = linkable
-            ? videoInfoHtml(totalSubmissions, pageData.totalCount, lockGroups, summarizeSegmentStates(pageData.segments, state.activeUuids), false) +
+            ? videoInfoHtml(totalSubmissions, pageData.totalCount, lockGroups, summarizeSegmentStates(pageData.allSegments || pageData.segments, state.activeUuids), false) +
               '<div class="video-section-links"><a href="https://www.bilibili.com/video/' + encodeURIComponent(videoId) +
               (asFloat(segment.startTime) > 0 ? '?t=' + Math.floor(asFloat(segment.startTime)) + 's' : '') +
               '#requiredSegment=' + encodeURIComponent(segmentUuid) +
@@ -2731,7 +2794,7 @@
                 '</div>' +
             '</div>' +
             '<div class="row layout-row">' +
-                '<div class="col-12 col-md-6 col-lg-5"><div class="page-section glass glow-border h-100">' + player + '</div></div>' +
+                '<div class="col-12 col-md-6 col-lg-5"><div class="page-section glass glow-border h-100 video-player-card">' + player + '</div></div>' +
                 '<div class="col-12 col-md-6 col-lg-7 min-w-0"><div class="page-section glass glow-border h-100">' + uuidSegmentInfoHtml(segment, submitter, state.activeUuids) + '</div></div>' +
             '</div>' +
             '<div class="row layout-row">' +
