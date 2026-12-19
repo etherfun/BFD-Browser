@@ -1224,7 +1224,7 @@
                 '<div class="filter-grid filter-grid--options">' +
                     '<div class="filter-field filter-field--category"><div class="form-label" id="filter-category-label">类型 (可多选)</div><div class="filter-option-grid" role="group" aria-labelledby="filter-category-label">' + filterOptionsHtml('category', CATEGORIES, filters.categories) + '</div></div>' +
                     '<div class="filter-field filter-field--action"><div class="form-label" id="filter-actionType-label">操作类型 (可多选)</div><div class="filter-option-grid" role="group" aria-labelledby="filter-actionType-label">' + filterOptionsHtml('actionType', ACTIONS, filters.actionTypes) + '</div></div>' +
-                    '<div class="filter-field"><label class="form-label" for="filter-locked">锁定</label><select name="locked" id="filter-locked" class="form-select">' + statusOptionsHtml('locked', filters.locked) + '</select></div>' +
+                    '<div class="filter-field"><label class="form-label" for="filter-locked">固定</label><select name="locked" id="filter-locked" class="form-select">' + statusOptionsHtml('locked', filters.locked) + '</select></div>' +
                     '<div class="filter-field"><label class="form-label" for="filter-hidden">隐藏</label><select name="hidden" id="filter-hidden" class="form-select">' + statusOptionsHtml('hidden', filters.hidden) + '</select></div>' +
                     '<div class="filter-field"><label class="form-label" for="filter-ignored">被忽略</label><select name="ignored" id="filter-ignored" class="form-select">' + statusOptionsHtml('ignored', filters.ignored) + '</select></div>' +
                 '</div>' +
@@ -1336,7 +1336,64 @@
         }).join('');
     }
 
-    function videoInfoHtml(totalSubmissions, currentFilterCount, lockGroups, showZeroAlert) {
+    function summarizeSegmentStates(segments, activeUuids) {
+        const items = Array.isArray(segments) ? segments : [];
+        let hiddenFlagCount = 0;
+        let missingFromSkipCount = 0;
+        let lockedCount = 0;
+        items.forEach(function (raw) {
+            const hidden = asInt(raw && raw.hidden, 0);
+            const uuid = asText(raw && raw.UUID);
+            if (hidden) {
+                hiddenFlagCount += 1;
+            } else if (activeUuids && uuid && !activeUuids.has(uuid)) {
+                missingFromSkipCount += 1;
+            }
+            if (asInt(raw && raw.locked, 0)) {
+                lockedCount += 1;
+            }
+        });
+        return {
+            hiddenCount: hiddenFlagCount + missingFromSkipCount,
+            hiddenFlagCount: hiddenFlagCount,
+            missingFromSkipCount: missingFromSkipCount,
+            lockedCount: lockedCount,
+        };
+    }
+
+    function lockDetailsHtml(lockGroups) {
+        const rows = [];
+        const groups = [
+            ['跳过', lockGroups && lockGroups.skip],
+            ['静音', lockGroups && lockGroups.mute],
+            ['全视频', lockGroups && lockGroups.full],
+        ];
+        groups.forEach(function (entry) {
+            const label = entry[0];
+            const locks = entry[1];
+            if (locks && locks.length) {
+                rows.push('<div>' + esc(label) + ': ' + lockValueHtml(locks) + '</div>');
+            }
+        });
+        return rows.length ? rows.join('') : '<span>—</span>';
+    }
+
+    function hiddenDetailText(summary) {
+        if (!summary || !summary.hiddenCount) return '—';
+        return '接口标记 ' + summary.hiddenFlagCount + ' · 未在 skipSegments 返回 ' + summary.missingFromSkipCount;
+    }
+
+    function updateVideoSummaryTiles(summary) {
+        const hiddenEl = document.getElementById('video-hidden-count');
+        if (hiddenEl) hiddenEl.textContent = String(summary.hiddenCount);
+        const lockedEl = document.getElementById('video-locked-count');
+        if (lockedEl) lockedEl.textContent = String(summary.lockedCount);
+        const hiddenDetailEl = document.getElementById('video-hidden-detail');
+        if (hiddenDetailEl) hiddenDetailEl.textContent = hiddenDetailText(summary);
+    }
+
+    function videoInfoHtml(totalSubmissions, currentFilterCount, lockGroups, summary, showZeroAlert) {
+        const stats = summary || { hiddenCount: 0, hiddenFlagCount: 0, missingFromSkipCount: 0, lockedCount: 0 };
         return (showZeroAlert && totalSubmissions === 0
                 ? '<div class="alert alert-info mb-2" role="alert">当前视频还没有片段数据. 请确认视频 ID 是否正确, 或稍后再试.</div>'
                 : '') +
@@ -1344,9 +1401,10 @@
             '<div class="user-stats video-stats">' +
                 '<div class="user-stat-tile"><div class="user-stat-label">提交数量</div><div class="user-stat-value">' + esc(totalSubmissions) + '</div></div>' +
                 '<div class="user-stat-tile"><div class="user-stat-label">当前筛选</div><div class="user-stat-value" id="video-current-count">' + esc(currentFilterCount) + '</div></div>' +
-                '<div class="user-stat-tile"><div class="user-stat-label">被锁定的跳过片段</div><div class="user-stat-value">' + lockValueHtml(lockGroups && lockGroups.skip) + '</div></div>' +
-                '<div class="user-stat-tile"><div class="user-stat-label">被锁定的静音片段</div><div class="user-stat-value">' + lockValueHtml(lockGroups && lockGroups.mute) + '</div></div>' +
-                '<div class="user-stat-tile"><div class="user-stat-label">被锁定的全视频标签</div><div class="user-stat-value">' + lockValueHtml(lockGroups && lockGroups.full) + '</div></div>' +
+                '<div class="user-stat-tile"><div class="user-stat-label">被隐藏的片段</div><div class="user-stat-value" id="video-hidden-count">' + esc(stats.hiddenCount) + '</div></div>' +
+                '<div class="user-stat-tile"><div class="user-stat-label">被固定的片段</div><div class="user-stat-value" id="video-locked-count">' + esc(stats.lockedCount) + '</div></div>' +
+                '<div class="user-stat-tile"><div class="user-stat-label">隐藏详情</div><div class="user-stat-value" id="video-hidden-detail">' + esc(hiddenDetailText(stats)) + '</div></div>' +
+                '<div class="user-stat-tile"><div class="user-stat-label">固定详情</div><div class="user-stat-value">' + lockDetailsHtml(lockGroups) + '</div></div>' +
             '</div>';
     }
 
@@ -1397,7 +1455,7 @@
         const customName = summary && summary.customName ? summary.customName : '';
         const vip = Boolean(summary && summary.vip);
         const votes = esc(asInt(raw.votes, 0)) +
-            (locked ? ' <span title="该片段被 VIP 锁定">🔒</span>' : '') +
+            (locked ? ' <span title="该片段被 VIP 固定">🔒</span>' : '') +
             (vip ? ' <span title="该用户为 VIP">👑</span>' : '');
         const uuidCell = uuid
             ? '<div class="cell-grid">' +
@@ -1416,7 +1474,15 @@
                     '<a href="' + esc(buildHash('username/' + encodeURIComponent(customName))) + '" class="cell-link" title="查看同名用户" aria-label="查看同名用户">' + icon('external') + '</a>' +
                 '</div>' +
               '</div>'
-            : '<span class="text-muted">—</span>';
+            : (userId
+                ? '<div class="cell-grid">' +
+                    '<textarea class="form-control" name="UserID" readonly aria-label="用户 ID">' + esc(userId) + '</textarea>' +
+                    '<div class="cell-actions">' +
+                        '<button type="button" class="clip" data-value="' + esc(userId) + '" title="复制" aria-label="复制用户 ID">' + icon('copy') + '</button>' +
+                        '<a href="' + esc(buildHash('userid/' + encodeURIComponent(userId))) + '" class="cell-link" title="查看用户详情" aria-label="查看用户详情">' + icon('external') + '</a>' +
+                    '</div>' +
+                  '</div>'
+                : '<span class="text-muted">—</span>');
         return '<tr>' +
             '<td class="text-nowrap">' + esc(fmtSubmitted(raw.timeSubmitted)) + '</td>' +
             '<td class="text-nowrap">' + esc(fmtTimecode(start)) + '</td>' +
@@ -1460,7 +1526,7 @@
                     '<thead><tr>' +
                         '<th scope="col">提交时间</th><th scope="col">开始</th><th scope="col">结束</th><th scope="col">时长</th>' +
                         '<th scope="col">票数</th><th scope="col">观看</th><th scope="col">类型</th><th scope="col">操作</th>' +
-                        '<th scope="col">隐藏</th><th scope="col">伪隐藏</th><th scope="col">UUID</th><th scope="col">用户名</th>' +
+                        '<th scope="col">隐藏</th><th scope="col">伪隐藏</th><th scope="col">UUID</th><th scope="col">用户名/ID</th>' +
                     '</tr></thead>' +
                     '<tbody>' + rows + '</tbody>' +
                 '</table>' +
@@ -1515,6 +1581,7 @@
         area.innerHTML = segmentAreaHtml(data, state.page, totalPages, data.totalCount, basePath, state.filters, summaries, state.activeUuids);
         const currentCountEl = document.getElementById('video-current-count');
         if (currentCountEl) currentCountEl.textContent = String(data.totalCount);
+        updateVideoSummaryTiles(summarizeSegmentStates(data.segments, state.activeUuids));
         bindPagination(area, state, loadPage);
     }
 
@@ -1609,7 +1676,7 @@
             '<div class="row layout-row">' +
                 '<div class="col-12 col-md-6 col-lg-5"><div class="page-section glass glow-border h-100">' + playerHtml(videoId) + '</div></div>' +
                 '<div class="col-12 col-md-6 col-lg-7 min-w-0"><div class="page-section glass glow-border h-100">' +
-                    videoInfoHtml(totalSubmissions, pageData.totalCount, lockGroups, true) +
+                    videoInfoHtml(totalSubmissions, pageData.totalCount, lockGroups, summarizeSegmentStates(pageData.segments, state.activeUuids), true) +
                 '</div></div>' +
             '</div>' +
             filterCardHtml(filters) +
@@ -2527,7 +2594,7 @@
                 '</div></div>' +
                 '<div class="user-stat-tile user-stat-tile--span-2"><div class="uuid-segment-numeric-row">' +
                     '<div><div class="user-stat-label">票数</div><div class="user-stat-value">' + esc(asInt(segment.votes, 0)) +
-                        (locked ? '<span title="该片段被 VIP 锁定">🔒</span>' : '') + (vip ? '<span title="该用户为 VIP">👑</span>' : '') + '</div></div>' +
+                        (locked ? '<span title="该片段被 VIP 固定">🔒</span>' : '') + (vip ? '<span title="该用户为 VIP">👑</span>' : '') + '</div></div>' +
                     '<div><div class="user-stat-label">观看</div><div class="user-stat-value">' + esc(asInt(segment.views, 0)) + '</div></div>' +
                     '<div><div class="user-stat-label">隐藏</div><div class="user-stat-value"><span' + (hiddenInfo.title ? ' title="' + esc(hiddenInfo.title) + '"' : '') + '>' + hiddenInfo.text + '</span></div></div>' +
                     '<div><div class="user-stat-label">伪隐藏</div><div class="user-stat-value"><span' + (shadow ? ' title="该片段已被伪隐藏"' : '') + '>' + (shadow ? '❌' : '—') + '</span></div></div>' +
@@ -2626,7 +2693,7 @@
             ? playerHtml(videoId)
             : '<div class="empty-state">该片段所属视频无法嵌入播放.</div>';
         const videoDetails = linkable
-            ? videoInfoHtml(totalSubmissions, pageData.totalCount, lockGroups, false) +
+            ? videoInfoHtml(totalSubmissions, pageData.totalCount, lockGroups, summarizeSegmentStates(pageData.segments, state.activeUuids), false) +
               '<div class="video-section-links"><a href="https://www.bilibili.com/video/' + encodeURIComponent(videoId) +
               (asFloat(segment.startTime) > 0 ? '?t=' + Math.floor(asFloat(segment.startTime)) + 's' : '') +
               '#requiredSegment=' + encodeURIComponent(segmentUuid) +
