@@ -54,7 +54,7 @@ UUID2 = '22222222-2222-4222-8222-222222222222'
 USER1 = 'a' * 64
 USER2 = 'b' * 64
 ALL_ACTION_TYPES = ['skip', 'mute', 'full', 'poi']
-DEFAULT_SEARCH_KWARGS = {'action_types': ALL_ACTION_TYPES}
+DEFAULT_SEARCH_KWARGS = {'action_types': ALL_ACTION_TYPES, 'min_votes': -9999}
 
 TEST_CACHES = {
     'default': {

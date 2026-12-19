@@ -13,7 +13,7 @@
                 <div class="filter-field">
                     <label class="form-label" for="filter-minVotes">票数下限</label>
                     <input type="number" step="1" name="minVotes" id="filter-minVotes" class="form-control"
-                        placeholder="默认 (-3)" title="留空时沿用远程 API 默认下限 -3"
+                        placeholder="默认 (-9999)" title="留空时默认传入 -9999 以获取全部数据"
                         value="{{ filter_values.minVotes|default_if_none:'' }}">
                 </div>
                 <div class="filter-field">

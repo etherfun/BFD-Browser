@@ -18,11 +18,15 @@ STATUS_VALUES = ('', 'true', 'false')
 # treats an empty action-type selection as "all", so send all four explicitly.
 # (The extension API rejects the legacy "chapter" action type with HTTP 400.)
 DEFAULT_ACTION_TYPES = tuple(value for value, _label in ACTION_TYPE_CHOICES)
+DEFAULT_MIN_VOTES = -9999
 
 
 def default_api_kwargs() -> dict:
     """Parameters needed on every unfiltered searchSegments request."""
-    return {'action_types': list(DEFAULT_ACTION_TYPES)}
+    return {
+        'action_types': list(DEFAULT_ACTION_TYPES),
+        'min_votes': DEFAULT_MIN_VOTES,
+    }
 
 
 def _getlist(query, key: str) -> list[str]:
