@@ -475,20 +475,24 @@
         '</div>';
     }
 
-    function showNotFoundPage() {
-        document.title = '页面未找到 | BFD Browser';
+    function showNotFoundPage(options) {
+        const opts = options && typeof options === 'object' ? options : {};
+        const label = opts.label || '页面未找到';
+        const title = opts.title || '404 · 页面未找到';
+        const message = opts.message || NOT_FOUND_MESSAGE;
+        document.title = (opts.title || '页面未找到') + ' | BFD Browser';
         setApp(errorCardHtml({
             glyph: '404',
-            label: '页面未找到',
-            title: '404 · 页面未找到',
-            message: NOT_FOUND_MESSAGE,
+            label: label,
+            title: title,
+            message: message,
         }));
         updateFooter();
     }
 
-    function showApiErrorPage(error) {
+    function showApiErrorPage(error, notFoundOptions) {
         if (error instanceof ApiError && error.pageStatus === 404) {
-            showNotFoundPage();
+            showNotFoundPage(notFoundOptions);
             return;
         }
         const status = error instanceof ApiError && error.pageStatus ? String(error.pageStatus) : '503';
@@ -1595,7 +1599,11 @@
     async function renderVideoRoute(route, token) {
         const videoId = route.arg;
         if (!isBvid(videoId)) {
-            showNotFoundPage();
+            showNotFoundPage({
+                label: '未找到',
+                title: '未找到该视频',
+                message: '视频 ID 格式无效, 请检查输入的 BV 号或B站视频链接是否正确.',
+            });
             return;
         }
         document.title = videoId + ' | BFD Browser';
@@ -2366,7 +2374,11 @@
     async function renderUserRoute(route, token) {
         const userId = route.arg;
         if (!userId) {
-            showNotFoundPage();
+            showNotFoundPage({
+                label: '未找到',
+                title: '未找到该用户',
+                message: '请输入有效用户公开 ID.',
+            });
             return;
         }
         document.title = userId + ' | BFD Browser';
@@ -2376,7 +2388,11 @@
             info = await apiGet('userInfo', { publicUserID: userId });
         } catch (error) {
             if (token !== currentToken) return;
-            showApiErrorPage(error);
+            showApiErrorPage(error, {
+                label: '未找到',
+                title: '未找到该用户',
+                message: '没有找到用户 ID 为「' + userId + '」的用户, 请检查输入是否正确.',
+            });
             return;
         }
         if (token !== currentToken) return;
@@ -2449,8 +2465,17 @@
 
     async function renderUsernameRoute(route, token) {
         const username = route.arg;
+        const userNotFound = {
+            label: '未找到',
+            title: '未找到该用户',
+            message: '没有找到名为「' + username + '」的用户, 请检查输入是否正确.',
+        };
         if (!username) {
-            showNotFoundPage();
+            showNotFoundPage({
+                label: '未找到',
+                title: '未找到该用户',
+                message: '请输入有效用户名.',
+            });
             return;
         }
         document.title = username + ' | BFD Browser';
@@ -2460,13 +2485,13 @@
             rawMatches = await apiGet('userID', { username: username, exact: true });
         } catch (error) {
             if (token !== currentToken) return;
-            if (error instanceof ApiError && error.pageStatus === 404) showNotFoundPage();
-            else showApiErrorPage(error);
+            if (error instanceof ApiError && error.pageStatus === 404) showNotFoundPage(userNotFound);
+            else showApiErrorPage(error, userNotFound);
             return;
         }
         if (token !== currentToken) return;
         if (!Array.isArray(rawMatches) || !rawMatches.length) {
-            showNotFoundPage();
+            showNotFoundPage(userNotFound);
             return;
         }
         const ordered = [];
@@ -2580,8 +2605,17 @@
 
     async function renderUuidRoute(route, token) {
         const uuid = route.arg;
+        const segmentNotFound = {
+            label: '未找到',
+            title: '未找到该片段',
+            message: '没有找到 UUID 为「' + uuid + '」的片段, 请检查输入是否正确.',
+        };
         if (!uuid) {
-            showNotFoundPage();
+            showNotFoundPage({
+                label: '未找到',
+                title: '未找到该片段',
+                message: '请输入有效片段 UUID.',
+            });
             return;
         }
         document.title = uuid + ' | BFD Browser';
@@ -2595,7 +2629,7 @@
             data = await apiGet('segmentInfo', { UUID: uuid });
         } catch (error) {
             if (token !== currentToken) return;
-            showApiErrorPage(error);
+            showApiErrorPage(error, segmentNotFound);
             return;
         }
         if (token !== currentToken) return;
@@ -2606,7 +2640,7 @@
             segment = data;
         }
         if (!segment || !asText(segment.UUID)) {
-            showNotFoundPage();
+            showNotFoundPage(segmentNotFound);
             return;
         }
         const segmentUuid = asText(segment.UUID);
