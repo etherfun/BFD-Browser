@@ -1525,7 +1525,8 @@ class BrowserViewTests(SimpleTestCase):
         self.assertContains(response, '测试用户')
         self.assertContains(response, '00:12.500')
         self.assertContains(response, '10:00')
-        self.assertContains(response, '第 1 / 1 页')
+        self.assertNotContains(response, '条件筛选')
+        self.assertNotContains(response, 'id="tableContainer"')
         self.assertEqual(self.api.segment_info_calls, [UUID1])
         self.assertIn(USER1, self.api.user_info_calls)
 
