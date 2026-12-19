@@ -1707,13 +1707,14 @@
 
         let pageData;
         let lockGroups;
+        let allPromise = null;
         let statsSegments;
         let totalSubmissions;
         try {
             const pagePromise = fetchSegmentPage(videoId, filters, state.page);
             const lockPromise = fetchLockGroups(videoId);
             const activePromise = fetchActiveSegmentUuids(videoId);
-            const allPromise = filtersActive(filters)
+            allPromise = filtersActive(filters)
                 ? fetchAllSegments(videoId, { videoID: videoId, actionTypes: ACTION_KEYS, minVotes: -9999 })
                 : null;
             pageData = await pagePromise;
