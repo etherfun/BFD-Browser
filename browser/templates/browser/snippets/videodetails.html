@@ -16,26 +16,4 @@
         <div class="user-stat-label">被固定的片段</div>
         <div class="user-stat-value">{{ locked_count }}</div>
     </div>
-    <div class="user-stat-tile">
-        <div class="user-stat-label">隐藏详情</div>
-        <div class="user-stat-value">
-            {% if hidden_count %}
-                接口标记 {{ hidden_flag_count }} · 未在 skipSegments 返回 {{ missing_from_skip_count }}
-            {% else %}
-                <span>—</span>
-            {% endif %}
-        </div>
-    </div>
-    <div class="user-stat-tile">
-        <div class="user-stat-label">固定详情</div>
-        <div class="user-stat-value">
-            {% if lockcategories_skip or lockcategories_mute or lockcategories_full %}
-                {% if lockcategories_skip %}<div>跳过: {% for lock in lockcategories_skip %}<span title="{{ lock.reason }}">{{ lock.category_display }}</span>{% if not forloop.last %} · {% endif %}{% endfor %}</div>{% endif %}
-                {% if lockcategories_mute %}<div>静音: {% for lock in lockcategories_mute %}<span title="{{ lock.reason }}">{{ lock.category_display }}</span>{% if not forloop.last %} · {% endif %}{% endfor %}</div>{% endif %}
-                {% if lockcategories_full %}<div>全视频: {% for lock in lockcategories_full %}<span title="{{ lock.reason }}">{{ lock.category_display }}</span>{% if not forloop.last %} · {% endif %}{% endfor %}</div>{% endif %}
-            {% else %}
-                <span>—</span>
-            {% endif %}
-        </div>
-    </div>
 </div>

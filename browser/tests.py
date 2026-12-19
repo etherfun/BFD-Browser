@@ -1322,13 +1322,8 @@ class BrowserViewTests(SimpleTestCase):
         self.assertContains(response, 'class="page-link" href="?page=2"')
         self.assertContains(response, '被隐藏的片段')
         self.assertContains(response, '被固定的片段')
-        self.assertContains(response, '隐藏详情')
-        self.assertContains(response, '固定详情')
-        self.assertContains(response, '接口标记 1 · 未在 skipSegments 返回 0')
-        self.assertContains(response, '跳过: ')
-        self.assertContains(response, '静音: ')
-        self.assertContains(response, '音乐: 非音乐部分')
-        self.assertContains(response, 'title="VIP 锁定"')
+        self.assertNotContains(response, '隐藏详情')
+        self.assertNotContains(response, '固定详情')
         self.assertEqual(response.context['hidden_count'], 1)
         self.assertEqual(response.context['locked_count'], 1)
         self.assertNotContains(response, '当前视频还没有片段数据')
@@ -1347,7 +1342,7 @@ class BrowserViewTests(SimpleTestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, '<th scope="col">用户名/ID</th>', html=True)
-        self.assertContains(response, f'<textarea class="form-control" name="UserID" readonly aria-label="用户 ID">{USER2}</textarea>', html=True)
+        self.assertContains(response, f'<textarea class="form-control userid" name="UserID" readonly aria-label="用户 ID">{USER2}</textarea>', html=True)
         self.assertContains(response, f'href="{reverse("userid", args=[USER2])}"')
         self.assertContains(response, f'data-value="{USER2}"')
 
@@ -1368,7 +1363,6 @@ class BrowserViewTests(SimpleTestCase):
         self.assertEqual(response.context['hidden_count'], 1)
         self.assertEqual(response.context['hidden_flag_count'], 0)
         self.assertEqual(response.context['missing_from_skip_count'], 1)
-        self.assertContains(response, '接口标记 0 · 未在 skipSegments 返回 1')
 
     def test_video_unfiltered_page_two_reuses_page_count(self):
         response = self.client.get(self.video_url + '?page=2')
