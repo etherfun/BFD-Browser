@@ -50,6 +50,7 @@
 
         html {
             scroll-behavior: smooth;
+            scrollbar-gutter: stable;
             scrollbar-color: color-mix(in oklab, var(--brand) 45%, var(--border)) transparent;
         }
 
@@ -698,11 +699,6 @@
             border-radius: 50%;
             background: radial-gradient(circle, var(--brand-soft), transparent 72%);
             pointer-events: none;
-        }
-
-        .overview-card:first-child {
-            border-color: color-mix(in oklab, var(--brand) 26%, var(--border));
-            background: linear-gradient(135deg, color-mix(in oklab, var(--brand) 8%, var(--surface)), var(--surface-2));
         }
 
         .overview-head {
