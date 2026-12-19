@@ -81,8 +81,12 @@
                 </div>
                 <div class="filter-field">
                     <label class="form-label" for="filter-user">提交用户</label>
-                    <input type="text" name="user" id="filter-user" class="form-control"
-                        placeholder="用户名或用户 ID" value="{{ filter_values.user|default_if_none:'' }}">
+                    <select name="user" id="filter-user" class="form-select">
+                        <option value=""{% if not filter_values.user %} selected{% endif %}>全部</option>
+                        {% for value, label in user_choices %}
+                        <option value="{{ value }}"{% if filter_values.user == value %} selected{% endif %}>{{ label }}</option>
+                        {% endfor %}
+                    </select>
                 </div>
             </div>
             <div class="filter-actions">

@@ -820,6 +820,20 @@ def _filter_segments_by_user(segments: list[Segment], query: str) -> list[Segmen
     ]
 
 
+def build_user_choices(segments: Iterable[Segment]) -> list[tuple[str, str]]:
+    """Return sorted ``(user_id, display_label)`` choices for the submitter dropdown."""
+    users: dict[str, str] = {}
+    for segment in segments:
+        if not segment.user_id:
+            continue
+        label = segment.user_name or segment.user_id
+        if segment.user_id not in users or (users[segment.user_id] == segment.user_id and segment.user_name):
+            users[segment.user_id] = label
+    choices = list(users.items())
+    choices.sort(key=lambda item: (item[1].lower(), item[0]))
+    return choices
+
+
 def fetch_segment_page(
     video_id: str,
     filters: SearchFilters,
