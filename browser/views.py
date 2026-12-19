@@ -6,7 +6,6 @@ import logging
 import re
 from urllib.parse import urlencode, urlparse, urlsplit
 
-from django.http import Http404
 from django.shortcuts import redirect, render
 from django.urls import reverse
 from django.views.decorators.http import require_GET, require_http_methods
@@ -123,6 +122,15 @@ def _search_error_context(request, search_error: str | None = None) -> dict:
     return context
 
 
+def _not_found_response(request, *, title: str, message: str, label: str = '未找到'):
+    return render(
+        request,
+        'browser/404.html',
+        {'label': label, 'title': title, 'message': message},
+        status=404,
+    )
+
+
 def _error_response(request, exc: SponsorBlockApiError, *, message: str | None = None):
     if isinstance(exc, SponsorBlockApiNotFound):
         status = 404
@@ -191,7 +199,11 @@ def video_detail(request, videoid):
         return setup
 
     if not is_bvid(videoid):
-        raise Http404
+        return _not_found_response(
+            request,
+            title='未找到该视频',
+            message='视频 ID 格式无效, 请检查输入的 BV 号或B站视频链接是否正确.',
+        )
     filters = parse_search_filters(request.GET)
     client = _api_client(request)
     try:
@@ -229,8 +241,12 @@ def uuid_detail(request, uuid):
     client = _api_client(request)
     try:
         segment = fetch_segment(uuid, client=client)
-    except SponsorBlockApiNotFound as exc:
-        raise Http404 from exc
+    except SponsorBlockApiNotFound:
+        return _not_found_response(
+            request,
+            title='未找到该片段',
+            message=f'没有找到 UUID 为「{uuid}」的片段, 请检查输入是否正确.',
+        )
     except SponsorBlockApiError as exc:
         return _error_response(request, exc)
 
@@ -286,8 +302,12 @@ def userid_detail(request, userid):
             include_last_segment=True,
             client=client,
         )
-    except SponsorBlockApiNotFound as exc:
-        raise Http404 from exc
+    except SponsorBlockApiNotFound:
+        return _not_found_response(
+            request,
+            title='未找到该用户',
+            message=f'没有找到用户 ID 为「{userid}」的用户, 请检查输入是否正确.',
+        )
     except SponsorBlockApiError as exc:
         return _error_response(request, exc)
 
@@ -328,13 +348,21 @@ def username_detail(request, username):
     client = _api_client(request)
     try:
         matches = fetch_username_matches(username, client=client)
-    except SponsorBlockApiNotFound as exc:
-        raise Http404 from exc
+    except SponsorBlockApiNotFound:
+        return _not_found_response(
+            request,
+            title='未找到该用户',
+            message=f'没有找到名为「{username}」的用户, 请检查输入是否正确.',
+        )
     except SponsorBlockApiError as exc:
         return _error_response(request, exc)
 
     if not matches:
-        raise Http404
+        return _not_found_response(
+            request,
+            title='未找到该用户',
+            message=f'没有找到名为「{username}」的用户, 请检查输入是否正确.',
+        )
     context = {
         'username': username,
         'matches': matches,

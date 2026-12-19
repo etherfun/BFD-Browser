@@ -1471,9 +1471,10 @@ class BrowserViewTests(SimpleTestCase):
         self.assertEqual(response.status_code, 404)
         self.assertContains(
             response,
-            '未找到你要查找的内容, 请检查输入的 ID 或链接是否正确.',
+            '视频 ID 格式无效, 请检查输入的 BV 号或B站视频链接是否正确.',
             status_code=404,
         )
+        self.assertContains(response, '未找到该视频', status_code=404)
         self.get_client_mock.assert_not_called()
 
     # -- uuid ---------------------------------------------------------
@@ -1511,7 +1512,8 @@ class BrowserViewTests(SimpleTestCase):
         response = self.client.get(self.uuid_url)
 
         self.assertEqual(response.status_code, 404)
-        self.assertContains(response, '404 · 页面未找到', status_code=404)
+        self.assertContains(response, '未找到该片段', status_code=404)
+        self.assertContains(response, f'没有找到 UUID 为「{UUID1}」的片段', status_code=404)
 
     def test_uuid_page_incomplete_segment_info_returns_error_page(self):
         self.api.segment_infos[UUID1] = {'UUID': UUID1, 'videoID': BVID}
@@ -1747,7 +1749,8 @@ class BrowserViewTests(SimpleTestCase):
         response = self.client.get(self.user_url)
 
         self.assertEqual(response.status_code, 404)
-        self.assertContains(response, '404 · 页面未找到', status_code=404)
+        self.assertContains(response, '未找到该用户', status_code=404)
+        self.assertContains(response, f'没有找到用户 ID 为「{USER1}」的用户', status_code=404)
 
     # -- username -----------------------------------------------------
 
@@ -1779,7 +1782,8 @@ class BrowserViewTests(SimpleTestCase):
         response = self.client.get(reverse('username', args=['nobody']))
 
         self.assertEqual(response.status_code, 404)
-        self.assertContains(response, '404 · 页面未找到', status_code=404)
+        self.assertContains(response, '未找到该用户', status_code=404)
+        self.assertContains(response, '没有找到名为「nobody」的用户', status_code=404)
 
     @override_settings(DEBUG=False)
     def test_username_search_not_found_returns_404(self):
