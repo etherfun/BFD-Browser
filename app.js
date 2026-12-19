@@ -1216,7 +1216,7 @@
             '<div id="filterError" role="alert"></div>' +
             '<form action="" method="get" id="filterForm" class="filter-form" novalidate>' +
                 '<div class="filter-grid">' +
-                    '<div class="filter-field"><label class="form-label" for="filter-minVotes">票数下限</label><input type="number" step="1" name="minVotes" id="filter-minVotes" class="form-control" placeholder="默认 (-3)" title="留空时沿用远程 API 默认下限 -3" value="' + esc(filters.minVotes) + '"></div>' +
+                    '<div class="filter-field"><label class="form-label" for="filter-minVotes">票数下限</label><input type="number" step="1" name="minVotes" id="filter-minVotes" class="form-control" placeholder="默认 (-9999)" title="留空时默认传入 -9999 以获取全部数据" value="' + esc(filters.minVotes) + '"></div>' +
                     '<div class="filter-field"><label class="form-label" for="filter-maxVotes">票数上限</label><input type="number" step="1" name="maxVotes" id="filter-maxVotes" class="form-control" placeholder="不限" value="' + esc(filters.maxVotes) + '"></div>' +
                     '<div class="filter-field"><label class="form-label" for="filter-minViews">观看下限</label><input type="number" step="1" name="minViews" id="filter-minViews" class="form-control" placeholder="不限" value="' + esc(filters.minViews) + '"></div>' +
                     '<div class="filter-field"><label class="form-label" for="filter-maxViews">观看上限</label><input type="number" step="1" name="maxViews" id="filter-maxViews" class="form-control" placeholder="不限" value="' + esc(filters.maxViews) + '"></div>' +
@@ -1271,6 +1271,7 @@
             videoID: videoId,
             page: Math.max(0, page - 1),
             actionTypes: filters.actionTypes.length ? filters.actionTypes : ACTION_KEYS,
+            minVotes: -9999,
         };
         if (filters.categories.length) params.categories = expandCategoryKeys(filters.categories);
         ['minVotes', 'maxVotes', 'minViews', 'maxViews'].forEach(function (key) {
@@ -1300,7 +1301,7 @@
     async function fetchTotalCount(videoId) {
         let data;
         try {
-            data = await apiGet('searchSegments', { videoID: videoId, page: 0, actionTypes: ACTION_KEYS });
+            data = await apiGet('searchSegments', { videoID: videoId, page: 0, actionTypes: ACTION_KEYS, minVotes: -9999 });
         } catch (error) {
             if (error instanceof ApiError && error.pageStatus === 404) return 0;
             throw error;
