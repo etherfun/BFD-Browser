@@ -849,6 +849,22 @@ def apply_active_segment_uuids(segments: Iterable[Segment], active_uuids: set[st
             segment.active_in_skip = segment.uuid in active_uuids
 
 
+def summarize_segment_states(segments: Iterable[Segment]) -> dict[str, int]:
+    """Count hidden and locked (pinned) segments across a cross-referenced iterable."""
+    items = list(segments)
+    hidden_flag_count = sum(1 for segment in items if segment.hidden)
+    missing_from_skip_count = sum(
+        1 for segment in items if not segment.hidden and segment.active_in_skip is False
+    )
+    locked_count = sum(1 for segment in items if segment.locked)
+    return {
+        'hidden_count': hidden_flag_count + missing_from_skip_count,
+        'hidden_flag_count': hidden_flag_count,
+        'missing_from_skip_count': missing_from_skip_count,
+        'locked_count': locked_count,
+    }
+
+
 def fetch_lock_groups(video_id: str, *, client=None) -> dict[str, list[Lock] | None]:
     api = client or get_client()
 

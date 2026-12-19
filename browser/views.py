@@ -37,6 +37,7 @@ from .api_data import (
     fetch_user,
     fetch_username_matches,
     friendly_api_error,
+    summarize_segment_states,
 )
 from .categories import ACTION_TYPE_CHOICES, CATEGORY_CHOICES
 from .filters import parse_search_filters
@@ -202,6 +203,7 @@ def video_detail(request, videoid):
         lock_groups = fetch_lock_groups(videoid, client=client)
         active_uuids = fetch_active_segment_uuids(videoid, client=client)
         apply_active_segment_uuids(page.segments, active_uuids)
+        segment_summary = summarize_segment_states(page.segments)
     except SponsorBlockApiError as exc:
         return _error_response(request, exc)
 
@@ -211,6 +213,7 @@ def video_detail(request, videoid):
         'lockcategories_skip': lock_groups['skip'],
         'lockcategories_mute': lock_groups['mute'],
         'lockcategories_full': lock_groups['full'],
+        **segment_summary,
     }
     context.update(_table_context(filters, page))
     return render(request, 'browser/video.html', context)
@@ -240,6 +243,7 @@ def uuid_detail(request, uuid):
         lock_groups = fetch_lock_groups(segment.video_id, client=client)
         active_uuids = fetch_active_segment_uuids(segment.video_id, client=client)
         apply_active_segment_uuids([segment, *page.segments], active_uuids)
+        segment_summary = summarize_segment_states(page.segments)
     except SponsorBlockApiError as exc:
         return _error_response(request, exc)
 
@@ -262,6 +266,7 @@ def uuid_detail(request, uuid):
         'lockcategories_skip': lock_groups['skip'],
         'lockcategories_mute': lock_groups['mute'],
         'lockcategories_full': lock_groups['full'],
+        **segment_summary,
     }
     context.update(_table_context(filters, page))
     return render(request, 'browser/uuid.html', context)

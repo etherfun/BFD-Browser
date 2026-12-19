@@ -56,7 +56,7 @@
                     </div>
                 </div>
                 <div class="filter-field">
-                    <label class="form-label" for="filter-locked">锁定</label>
+                    <label class="form-label" for="filter-locked">固定</label>
                     <select name="locked" id="filter-locked" class="form-select">
                         <option value=""{% if not filter_values.locked %} selected{% endif %}>全部</option>
                         <option value="true"{% if filter_values.locked == "true" %} selected{% endif %}>包含</option>
@@ -103,7 +103,7 @@
                         <th scope="col">隐藏</th>
                         <th scope="col">伪隐藏</th>
                         <th scope="col">UUID</th>
-                        <th scope="col">用户名</th>
+                        <th scope="col">用户名/ID</th>
                     </tr>
                 </thead>
                 <tbody>
@@ -115,7 +115,7 @@
                         <td class="text-nowrap">{{ segment.length_display }}</td>
                         <td class="text-nowrap">
                             {{ segment.votes }}
-                            {% if segment.locked %}<span title="该片段被 VIP 锁定">🔒</span>{% endif %}
+                            {% if segment.locked %}<span title="该片段被 VIP 固定">🔒</span>{% endif %}
                             {% if segment.user_is_vip %}<span title="该用户为 VIP">👑</span>{% endif %}
                         </td>
                         <td class="text-nowrap">{{ segment.views }}</td>
@@ -143,6 +143,14 @@
                                 <div class="cell-actions">
                                     <button type="button" class="clip" data-value="{{ segment.user_name }}" title="复制" aria-label="复制用户名"><svg class="icon" aria-hidden="true"><use href="#i-copy"></use></svg></button>
                                     <a href="{% url 'username' segment.user_name %}" class="cell-link" title="查看同名用户" aria-label="查看同名用户"><svg class="icon" aria-hidden="true"><use href="#i-external"></use></svg></a>
+                                </div>
+                            </div>
+                            {% elif segment.user_id %}
+                            <div class="cell-grid">
+                                <textarea class="form-control" name="UserID" readonly aria-label="用户 ID">{{ segment.user_id }}</textarea>
+                                <div class="cell-actions">
+                                    <button type="button" class="clip" data-value="{{ segment.user_id }}" title="复制" aria-label="复制用户 ID"><svg class="icon" aria-hidden="true"><use href="#i-copy"></use></svg></button>
+                                    <a href="{% url 'userid' segment.user_id %}" class="cell-link" title="查看用户详情" aria-label="查看用户详情"><svg class="icon" aria-hidden="true"><use href="#i-external"></use></svg></a>
                                 </div>
                             </div>
                             {% else %}
