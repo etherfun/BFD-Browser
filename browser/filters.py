@@ -51,6 +51,7 @@ class SearchFilters:
     locked: bool | None = None
     hidden: bool | None = None
     ignored: bool | None = None
+    user: str = ''
     page: int = 1
     values: dict = field(default_factory=dict)
     error: str | None = None
@@ -89,6 +90,7 @@ class SearchFilters:
             self.locked is not None,
             self.hidden is not None,
             self.ignored is not None,
+            bool(self.user),
         ))
 
     def _canonical_params(self) -> list[tuple[str, str]]:
@@ -108,6 +110,8 @@ class SearchFilters:
         for key, value in (('locked', self.locked), ('hidden', self.hidden), ('ignored', self.ignored)):
             if value is not None:
                 params.append((key, 'true' if value else 'false'))
+        if self.user:
+            params.append(('user', self.user))
         return params
 
     def page_url(self, page: int) -> str:
@@ -162,6 +166,7 @@ def parse_search_filters(query) -> SearchFilters:
     locked_raw = (query.get('locked') or '').strip()
     hidden_raw = (query.get('hidden') or '').strip()
     ignored_raw = (query.get('ignored') or '').strip()
+    user_raw = (query.get('user') or '').strip()
     if locked_raw not in STATUS_VALUES:
         locked_raw = ''
     if hidden_raw not in STATUS_VALUES:
@@ -186,6 +191,7 @@ def parse_search_filters(query) -> SearchFilters:
         'locked': locked_raw,
         'hidden': hidden_raw,
         'ignored': ignored_raw,
+        'user': user_raw,
     }
     error = None
     if errors:
@@ -201,6 +207,7 @@ def parse_search_filters(query) -> SearchFilters:
         locked=_parse_status(locked_raw),
         hidden=_parse_status(hidden_raw),
         ignored=_parse_status(ignored_raw),
+        user=user_raw,
         page=page,
         values=values,
         error=error,

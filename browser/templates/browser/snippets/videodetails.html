@@ -1,12 +1,16 @@
 {# SPDX-License-Identifier: AGPL-3.0-or-later #}
 <div class="user-stats video-stats">
-    <div class="user-stat-tile">
+    <div class="user-stat-tile user-stat-tile--span-2">
         <div class="user-stat-label">提交数量</div>
         <div class="user-stat-value">{{ total_submissions }}</div>
     </div>
     <div class="user-stat-tile">
         <div class="user-stat-label">当前筛选</div>
         <div class="user-stat-value">{{ segment_count }}</div>
+    </div>
+    <div class="user-stat-tile">
+        <div class="user-stat-label">提交用户数</div>
+        <div class="user-stat-value">{{ contributor_count }}</div>
     </div>
     <div class="user-stat-tile">
         <div class="user-stat-label">被隐藏的片段</div>

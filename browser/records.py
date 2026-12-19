@@ -405,6 +405,7 @@ class SegmentPage:
     page: int
     page_size: int
     total_pages: int = 1
+    all_segments: list[Segment] | None = None
 
     @property
     def page_number(self) -> int:

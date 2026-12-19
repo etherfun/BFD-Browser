@@ -746,12 +746,78 @@ def _apply_user_summary(segment: Segment, user: User | None) -> None:
     segment.user_is_vip = user.vip
 
 
+MAX_SEGMENT_PAGES = 50
+
+
 def _search_segments(client, video_id: str, api_page: int, api_kwargs: dict) -> dict:
     """Query searchSegments. The API page is zero-based, unlike the browser pages."""
     try:
         return client.search_segments(video_id, page=api_page, **api_kwargs)
     except SponsorBlockApiNotFound:
         return {'segmentCount': 0, 'page': api_page, 'segments': []}
+
+
+def _segment_sort_key(segment: Segment) -> tuple[float, float, int]:
+    return (segment.start_time, segment.end_time, segment.time_submitted)
+
+
+def fetch_all_segments(
+    video_id: str,
+    api_kwargs: dict | None = None,
+    *,
+    client=None,
+) -> list[Segment]:
+    """Fetch all pages from ``searchSegments``, resolve users, and sort by start time."""
+    api = client or get_client()
+    kwargs = api_kwargs if api_kwargs is not None else default_api_kwargs()
+    all_raw: list[dict] = []
+    seen_uuids: set[str] = set()
+    total_count = 0
+
+    for api_page in range(MAX_SEGMENT_PAGES):
+        data = _search_segments(api, video_id, api_page, kwargs)
+        raw_segments = data.get('segments') if isinstance(data.get('segments'), list) else []
+        if api_page == 0:
+            total_count = max(0, _as_int(data.get('segmentCount'), len(raw_segments)))
+        if not raw_segments:
+            break
+        added = 0
+        for raw in raw_segments:
+            if not isinstance(raw, dict):
+                continue
+            uuid = _as_text(raw.get('UUID'))
+            if uuid:
+                if uuid in seen_uuids:
+                    continue
+                seen_uuids.add(uuid)
+            all_raw.append(raw)
+            added += 1
+        if added == 0:
+            break
+        if total_count and len(all_raw) >= total_count:
+            break
+        if api_page == 0 and total_count == 0:
+            break
+        if len(raw_segments) < settings.BSB_SEGMENT_PAGE_SIZE and len(all_raw) >= total_count:
+            break
+
+    segments = [parse_search_segment(raw, video_id) for raw in all_raw]
+    users = resolve_user_summaries((segment.user_id for segment in segments), client=api)
+    for segment in segments:
+        _apply_user_summary(segment, users.get(segment.user_id))
+    segments.sort(key=_segment_sort_key)
+    return segments
+
+
+def _filter_segments_by_user(segments: list[Segment], query: str) -> list[Segment]:
+    needle = (query or '').strip().lower()
+    if not needle:
+        return segments
+    return [
+        segment for segment in segments
+        if needle in (segment.user_id or '').lower()
+        or (segment.user_name and needle in segment.user_name.lower())
+    ]
 
 
 def fetch_segment_page(
@@ -762,44 +828,21 @@ def fetch_segment_page(
 ) -> SegmentPage:
     api = client or get_client()
     page_size = settings.BSB_SEGMENT_PAGE_SIZE
-    api_kwargs = filters.api_kwargs()
-    api_page = filters.page - 1
-
-    data = _search_segments(api, video_id, api_page, api_kwargs)
-    raw_segments = data.get('segments') if isinstance(data.get('segments'), list) else []
-    total_count = max(0, _as_int(data.get('segmentCount'), len(raw_segments)))
+    all_segments = fetch_all_segments(video_id, filters.api_kwargs(), client=api)
+    filtered = _filter_segments_by_user(all_segments, filters.user)
+    total_count = len(filtered)
     total_pages = compute_total_pages(total_count, page_size)
-
-    page = min(filters.page, total_pages)
-    if api_page >= total_pages:
-        if total_count > 0:
-            api_page = total_pages - 1
-            page = total_pages
-            data = _search_segments(api, video_id, api_page, api_kwargs)
-            raw_segments = data.get('segments') if isinstance(data.get('segments'), list) else []
-            total_count = max(0, _as_int(data.get('segmentCount'), len(raw_segments)))
-            total_pages = compute_total_pages(total_count, page_size)
-            page = min(page, total_pages)
-        else:
-            api_page = 0
-            page = 1
-            raw_segments = []
-
-    segments = [
-        parse_search_segment(raw, video_id)
-        for raw in raw_segments
-        if isinstance(raw, dict)
-    ]
-    users = resolve_user_summaries((segment.user_id for segment in segments), client=api)
-    for segment in segments:
-        _apply_user_summary(segment, users.get(segment.user_id))
+    page = min(max(1, filters.page), total_pages)
+    start = (page - 1) * page_size
+    page_segments = filtered[start:start + page_size]
 
     return SegmentPage(
-        segments=segments,
+        segments=page_segments,
         total_count=total_count,
         page=page,
         page_size=page_size,
         total_pages=total_pages,
+        all_segments=all_segments,
     )
 
 
@@ -850,18 +893,20 @@ def apply_active_segment_uuids(segments: Iterable[Segment], active_uuids: set[st
 
 
 def summarize_segment_states(segments: Iterable[Segment]) -> dict[str, int]:
-    """Count hidden and locked (pinned) segments across a cross-referenced iterable."""
+    """Count hidden, locked (pinned), and contributor stats across a segment iterable."""
     items = list(segments)
     hidden_flag_count = sum(1 for segment in items if segment.hidden)
     missing_from_skip_count = sum(
         1 for segment in items if not segment.hidden and segment.active_in_skip is False
     )
     locked_count = sum(1 for segment in items if segment.locked)
+    contributor_count = len({segment.user_id for segment in items if segment.user_id})
     return {
         'hidden_count': hidden_flag_count + missing_from_skip_count,
         'hidden_flag_count': hidden_flag_count,
         'missing_from_skip_count': missing_from_skip_count,
         'locked_count': locked_count,
+        'contributor_count': contributor_count,
     }
 
 

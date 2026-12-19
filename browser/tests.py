@@ -571,6 +571,7 @@ class SearchFilterTests(SimpleTestCase):
         self.assertEqual(filters.values, {
             'minVotes': '', 'maxVotes': '', 'minViews': '', 'maxViews': '',
             'category': [], 'actionType': [], 'locked': '', 'hidden': '', 'ignored': '',
+            'user': '',
         })
 
     def test_complete_query_is_parsed_and_forwarded(self):
@@ -797,8 +798,14 @@ class ApiDataLayerTests(SimpleTestCase):
         self.assertTrue(users[USER1].vip)
 
     def test_fetch_segment_page_clamps_out_of_range_page_and_resolves_users(self):
+        items = [
+            make_search_segment(f'00000000-0000-4000-8000-{index:012d}', USER1, startTime=float(100 - index))
+            for index in range(25)
+        ]
+
         def handler(video_id, page, kwargs):
-            return make_search_payload(segments=[make_search_segment()], count=25, page=page)
+            start = page * 10
+            return make_search_payload(segments=items[start:start + 10], count=25, page=page)
 
         self.api.search_segments_handler = handler
         filters = parse_search_filters(QueryDict('page=9'))
@@ -808,9 +815,22 @@ class ApiDataLayerTests(SimpleTestCase):
         self.assertEqual(page.page, 3)
         self.assertEqual(page.total_pages, 3)
         self.assertEqual(page.total_count, 25)
-        self.assertEqual([call['page'] for call in self.api.search_calls], [8, 2])
+        self.assertEqual([call['page'] for call in self.api.search_calls], [0, 1, 2])
+        self.assertEqual([s.start_time for s in page.segments], [96.0, 97.0, 98.0, 99.0, 100.0])
         self.assertEqual(page.segments[0].user_name, '测试用户')
         self.assertEqual(page.segments[0].user_is_vip, True)
+
+    def test_fetch_segment_page_filters_by_user_name_or_id(self):
+        self.api.search_result = make_search_payload(segments=[
+            make_search_segment(UUID1, USER1, startTime=20.0),
+            make_search_segment(UUID2, USER2, startTime=10.0),
+        ], count=2)
+
+        by_name = fetch_segment_page(BVID, parse_search_filters(QueryDict('user=第二')), client=self.api)
+        self.assertEqual([s.uuid for s in by_name.segments], [UUID2])
+
+        by_id = fetch_segment_page(BVID, parse_search_filters(QueryDict(f'user={USER1[:8]}')), client=self.api)
+        self.assertEqual([s.uuid for s in by_id.segments], [UUID1])
 
     def test_fetch_segment_page_treats_not_found_as_empty(self):
         self.api.search_error = SponsorBlockApiNotFound('missing', status_code=404)
@@ -1306,6 +1326,7 @@ class BrowserViewTests(SimpleTestCase):
     # -- video --------------------------------------------------------
 
     def test_video_page_renders_segment_table_and_locks(self):
+        self.api.search_result = make_search_payload(count=2)
         response = self.client.get(self.video_url)
 
         self.assertEqual(response.status_code, 200)
@@ -1317,13 +1338,14 @@ class BrowserViewTests(SimpleTestCase):
         self.assertContains(response, '00:12.500')
         self.assertContains(response, '00:25.000')
         self.assertContains(response, '2023-11-15 06:13:20')
-        self.assertContains(response, '第 1 / 3 页')
-        self.assertContains(response, '共 25 条结果')
-        self.assertContains(response, 'class="page-link" href="?page=2"')
+        self.assertContains(response, '第 1 / 1 页')
+        self.assertContains(response, '共 2 条结果')
+        self.assertContains(response, '提交用户数')
         self.assertContains(response, '被隐藏的片段')
         self.assertContains(response, '被固定的片段')
         self.assertNotContains(response, '隐藏详情')
         self.assertNotContains(response, '固定详情')
+        self.assertEqual(response.context['contributor_count'], 2)
         self.assertEqual(response.context['hidden_count'], 1)
         self.assertEqual(response.context['locked_count'], 1)
         self.assertNotContains(response, '当前视频还没有片段数据')
@@ -1365,24 +1387,38 @@ class BrowserViewTests(SimpleTestCase):
         self.assertEqual(response.context['missing_from_skip_count'], 1)
 
     def test_video_unfiltered_page_two_reuses_page_count(self):
+        items = [
+            make_search_segment(f'00000000-0000-4000-8000-{index:012d}', USER1, startTime=float(index))
+            for index in range(25)
+        ]
+
+        def handler(video_id, page, kwargs):
+            start = page * 10
+            return make_search_payload(segments=items[start:start + 10], count=25, page=page)
+
+        self.api.search_segments_handler = handler
         response = self.client.get(self.video_url + '?page=2')
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.context['total_submissions'], 25)
         self.assertContains(response, '第 2 / 3 页')
         self.assertContains(response, '共 25 条结果')
-        self.assertEqual(len(self.api.search_calls), 1)
-        self.assertEqual(self.api.search_calls[0]['page'], 1)
+        self.assertEqual([call['page'] for call in self.api.search_calls], [0, 1, 2])
 
     def test_video_filters_and_pagination_are_forwarded_and_preserved(self):
+        filtered_items = [
+            make_search_segment(f'11111111-0000-4000-8000-{index:012d}', USER2, startTime=float(index))
+            for index in range(11)
+        ]
+        all_items = [
+            make_search_segment(f'22222222-0000-4000-8000-{index:012d}', USER1, startTime=float(index))
+            for index in range(30)
+        ]
+
         def handler(video_id, page, kwargs):
-            if kwargs.get('categories'):
-                return make_search_payload(
-                    segments=[make_search_segment(UUID2, USER2)],
-                    count=11,
-                    page=page,
-                )
-            return make_search_payload(segments=[], count=30, page=page)
+            source = filtered_items if kwargs.get('categories') else all_items
+            start = page * 10
+            return make_search_payload(segments=source[start:start + 10], count=len(source), page=page)
 
         self.api.search_segments_handler = handler
         response = self.client.get(
@@ -1391,16 +1427,14 @@ class BrowserViewTests(SimpleTestCase):
         )
         self.assertEqual(response.status_code, 200)
 
-        self.assertEqual(len(self.api.search_calls), 2)
-        self.assertEqual(self.api.search_calls[0]['page'], 1)
+        self.assertEqual(self.api.search_calls[0]['page'], 0)
         self.assertEqual(self.api.search_calls[0]['kwargs'], {
             'categories': ['sponsor', 'intro'],
             'action_types': ['skip'],
             'min_votes': 2,
             'locked': True,
         })
-        self.assertEqual(self.api.search_calls[1]['page'], 0)
-        self.assertEqual(self.api.search_calls[1]['kwargs'], DEFAULT_SEARCH_KWARGS)
+        self.assertEqual(self.api.search_calls[-1]['kwargs'], DEFAULT_SEARCH_KWARGS)
         self.assertContains(response, '第 2 / 2 页')
         self.assertContains(response, '共 11 条结果')
         self.assertContains(response, '<input type="checkbox" name="category" value="sponsor" checked>', html=True)
@@ -1491,7 +1525,7 @@ class BrowserViewTests(SimpleTestCase):
         self.assertContains(response, '测试用户')
         self.assertContains(response, '00:12.500')
         self.assertContains(response, '10:00')
-        self.assertContains(response, '第 1 / 3 页')
+        self.assertContains(response, '第 1 / 1 页')
         self.assertEqual(self.api.segment_info_calls, [UUID1])
         self.assertIn(USER1, self.api.user_info_calls)
 

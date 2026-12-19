@@ -79,6 +79,11 @@
                         <option value="false"{% if filter_values.ignored == "false" %} selected{% endif %}>排除</option>
                     </select>
                 </div>
+                <div class="filter-field">
+                    <label class="form-label" for="filter-user">提交用户</label>
+                    <input type="text" name="user" id="filter-user" class="form-control"
+                        placeholder="用户名或用户 ID" value="{{ filter_values.user|default_if_none:'' }}">
+                </div>
             </div>
             <div class="filter-actions">
                 <button type="submit" class="btn btn-primary">筛选</button>

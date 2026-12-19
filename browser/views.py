@@ -27,6 +27,7 @@ from .api_config import (
 from .api_data import (
     apply_active_segment_uuids,
     fetch_active_segment_uuids,
+    fetch_all_segments,
     fetch_home_dashboard,
     fetch_lock_groups,
     fetch_overview_stats,
@@ -209,13 +210,15 @@ def video_detail(request, videoid):
     try:
         page = fetch_segment_page(videoid, filters, client=client)
         if not filters.has_active_filters():
-            total_submissions = page.total_count
+            stats_segments = page.all_segments if page.all_segments is not None else page.segments
         else:
-            total_submissions = fetch_total_segment_count(videoid, client=client)
+            stats_segments = fetch_all_segments(videoid, client=client)
+        total_submissions = len(stats_segments)
         lock_groups = fetch_lock_groups(videoid, client=client)
         active_uuids = fetch_active_segment_uuids(videoid, client=client)
+        apply_active_segment_uuids(stats_segments, active_uuids)
         apply_active_segment_uuids(page.segments, active_uuids)
-        segment_summary = summarize_segment_states(page.segments)
+        segment_summary = summarize_segment_states(stats_segments)
     except SponsorBlockApiError as exc:
         return _error_response(request, exc)
 
@@ -253,13 +256,14 @@ def uuid_detail(request, uuid):
     try:
         page = fetch_segment_page(segment.video_id, filters, client=client)
         if not filters.has_active_filters():
-            total_submissions = page.total_count
+            stats_segments = page.all_segments if page.all_segments is not None else page.segments
         else:
-            total_submissions = fetch_total_segment_count(segment.video_id, client=client)
+            stats_segments = fetch_all_segments(segment.video_id, client=client)
+        total_submissions = len(stats_segments)
         lock_groups = fetch_lock_groups(segment.video_id, client=client)
         active_uuids = fetch_active_segment_uuids(segment.video_id, client=client)
-        apply_active_segment_uuids([segment, *page.segments], active_uuids)
-        segment_summary = summarize_segment_states(page.segments)
+        apply_active_segment_uuids([segment, *stats_segments, *page.segments], active_uuids)
+        segment_summary = summarize_segment_states(stats_segments)
     except SponsorBlockApiError as exc:
         return _error_response(request, exc)
 
