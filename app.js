@@ -30,6 +30,11 @@
     const CATEGORY_GROUPS = {
         aigc: ['aigc_voiceover', 'aigc_script', 'aigc_video', 'aigc_overall'],
     };
+    /* The leaderboard API accepts one category per request and rejects the
+       `aigc` group key; use its overall subcategory for that filter. */
+    const LEADERBOARD_CATEGORY_API = {
+        aigc: 'aigc_overall',
+    };
     const ACTIONS = [
         ['skip', '跳过'],
         ['mute', '静音'],
@@ -170,6 +175,12 @@
             });
         });
         return result;
+    }
+
+    function leaderboardCategoryApiValue(value) {
+        const key = asText(value);
+        if (CATEGORY_KEYS.indexOf(key) < 0) return '';
+        return LEADERBOARD_CATEGORY_API[key] || key;
     }
 
     function actionLabel(value) {
@@ -815,20 +826,26 @@
         return { rows: rows, page: curPage, total: total, totalPages: totalPages };
     }
 
-    async function fetchLeaderboard(sort, page) {
+    async function fetchLeaderboard(sort, page, category) {
         const targetPage = Math.max(1, asInt(page, 1));
+        const apiCategory = leaderboardCategoryApiValue(category);
+        function requestParams(pageNumber) {
+            const params = { sort: sort, page: pageNumber, limit: 10 };
+            if (apiCategory) params.category = apiCategory;
+            return params;
+        }
         try {
-            const payload = await apiGet('leaderboard', { sort: sort, page: targetPage, limit: 10 });
+            const payload = await apiGet('leaderboard', requestParams(targetPage));
             return parseLeaderboardPayload(payload, targetPage);
         } catch (error) {
             if (targetPage > 1 && error instanceof ApiError && error.pageStatus === 400) {
                 try {
-                    const first = await apiGet('leaderboard', { sort: sort, page: 1, limit: 10 });
+                    const first = await apiGet('leaderboard', requestParams(1));
                     const p = first && first.pagination && typeof first.pagination === 'object' ? first.pagination : {};
                     const totalPages = Math.max(1, asInt(p.totalPages, 1));
                     const clamped = Math.min(targetPage, totalPages);
                     if (clamped !== targetPage) {
-                        const clampedPayload = await apiGet('leaderboard', { sort: sort, page: clamped, limit: 10 });
+                        const clampedPayload = await apiGet('leaderboard', requestParams(clamped));
                         return parseLeaderboardPayload(clampedPayload, clamped);
                     }
                 } catch (retryError) {
@@ -839,12 +856,13 @@
         }
     }
 
-    function leaderboardSectionHtml(state, activeSort, loading) {
+    function leaderboardSectionHtml(state, activeSort, loading, activeCategory) {
         const rows = state && Array.isArray(state.rows) ? state.rows : [];
         if (!rows.length && !loading) return '';
         const curPage = state ? Math.max(1, state.page) : 1;
         const total = state ? Math.max(0, state.total) : rows.length;
         const totalPages = state ? Math.max(1, state.totalPages) : 1;
+        const selectedCategory = CATEGORY_KEYS.indexOf(activeCategory) >= 0 ? activeCategory : '';
         const sorts = [
             ['submissions', '提交片段'],
             ['skips', '跳过次数'],
@@ -854,6 +872,14 @@
             const cls = pair[0] === activeSort ? 'btn-primary' : 'btn-secondary';
             return '<button type="button" class="btn btn-sm ' + cls + '" data-rank-sort="' + esc(pair[0]) + '"' + (loading ? ' disabled' : '') + '>' + esc(pair[1]) + '</button>';
         }).join('');
+        const categoryChips = '<div class="rank-category-filter" role="group" aria-label="片段类型筛选">' +
+            '<button type="button" class="rank-category-chip' + (!selectedCategory ? ' is-active' : '') + '" data-rank-category="" aria-pressed="' + (!selectedCategory ? 'true' : 'false') + '"' + (loading ? ' disabled' : '') + '>全部类别</button>' +
+            CATEGORIES.map(function (pair) {
+                const key = pair[0];
+                const label = pair[1];
+                return '<button type="button" class="rank-category-chip' + (selectedCategory === key ? ' is-active' : '') + '" data-rank-category="' + esc(key) + '" aria-pressed="' + (selectedCategory === key ? 'true' : 'false') + '"' + (key === 'aigc' ? ' title="AIGC 内容按整体类别 (aigc_overall) 统计"' : '') + (loading ? ' disabled' : '') + '>' + esc(label) + '</button>';
+            }).join('') +
+        '</div>';
         const body = rows.map(function (row) {
             return '<tr>' +
                 '<td class="text-nowrap">#' + esc(row.rank) + '</td>' +
@@ -891,6 +917,7 @@
             : '';
         return '<section class="page-section glass glow-border" id="leaderboardSection">' +
             '<div class="section-head"><h2 class="section-title">贡献排行榜</h2><div class="d-flex flex-wrap align-items-center gap-2">' + (total ? '<span class="section-sub">共 ' + esc(fmtNumber(total)) + ' 位贡献者</span>' : '') + buttons + '</div></div>' +
+            categoryChips +
             '<div class="table-container"><div class="table-responsive"><table class="table table-hover modern-table align-middle">' +
                 '<thead><tr><th scope="col">排名</th><th scope="col">贡献者</th><th scope="col" class="text-end">提交片段</th><th scope="col" class="text-end">跳过次数</th><th scope="col" class="text-end">节省时间</th></tr></thead>' +
                 '<tbody>' + body + '</tbody>' +
@@ -952,27 +979,31 @@
         );
         bindHomeEvents();
         let activeSort = 'submissions';
+        let activeCategory = '';
         let activePage = 1;
         let currentLeaderboard = { rows: [], page: 1, total: 0, totalPages: 1 };
 
-        async function loadLeaderboard(nextSort, nextPage) {
+        async function loadLeaderboard(nextSort, nextPage, nextCategory) {
             const targetSort = nextSort;
+            const targetCategory = nextCategory === undefined ? activeCategory : nextCategory;
             const targetPage = Math.max(1, asInt(nextPage, 1));
-            renderLeaderboard(currentLeaderboard, targetSort, true);
-            const nextData = await fetchLeaderboard(targetSort, targetPage);
+            renderLeaderboard(currentLeaderboard, targetSort, true, targetCategory);
+            const nextData = await fetchLeaderboard(targetSort, targetPage, targetCategory);
             if (token !== currentToken) return;
             if (nextData && nextData.rows.length) {
                 currentLeaderboard = nextData;
                 activeSort = targetSort;
+                activeCategory = targetCategory;
                 activePage = nextData.page;
             }
-            renderLeaderboard(currentLeaderboard, activeSort, false);
+            renderLeaderboard(currentLeaderboard, activeSort, false, activeCategory);
         }
 
-        function renderLeaderboard(state, sort, loading) {
+        function renderLeaderboard(state, sort, loading, category) {
             const container = document.getElementById('leaderboardSection') || document.getElementById('leaderboardSlot');
             if (!container) return;
-            const html = leaderboardSectionHtml(state, sort, loading);
+            const selectedCategory = category === undefined ? activeCategory : category;
+            const html = leaderboardSectionHtml(state, sort, loading, selectedCategory);
             if (!html) {
                 container.outerHTML = '<div id="leaderboardSlot"></div>';
                 return;
@@ -984,14 +1015,21 @@
                 btn.addEventListener('click', function () {
                     const nextSort = btn.getAttribute('data-rank-sort');
                     if (!nextSort || nextSort === activeSort) return;
-                    loadLeaderboard(nextSort, 1);
+                    loadLeaderboard(nextSort, 1, activeCategory);
+                });
+            });
+            section.querySelectorAll('[data-rank-category]').forEach(function (btn) {
+                btn.addEventListener('click', function () {
+                    const nextCategory = btn.getAttribute('data-rank-category') || '';
+                    if (nextCategory === activeCategory) return;
+                    loadLeaderboard(activeSort, 1, nextCategory);
                 });
             });
             section.querySelectorAll('[data-rank-page]').forEach(function (btn) {
                 btn.addEventListener('click', function () {
                     const nextPage = asInt(btn.getAttribute('data-rank-page'), 1);
                     if (nextPage < 1 || nextPage === activePage) return;
-                    loadLeaderboard(activeSort, nextPage);
+                    loadLeaderboard(activeSort, nextPage, activeCategory);
                 });
             });
             const jumpForm = section.querySelector('[data-rank-jump]');
@@ -1032,7 +1070,7 @@
                         return;
                     }
                     committing = true;
-                    loadLeaderboard(activeSort, target);
+                    loadLeaderboard(activeSort, target, activeCategory);
                 });
             }
         }
@@ -1040,7 +1078,7 @@
         try {
             const results = await Promise.all([
                 fetchOverviewStats(),
-                fetchLeaderboard(activeSort, activePage),
+                fetchLeaderboard(activeSort, activePage, activeCategory),
             ]);
             if (token !== currentToken) return;
             const overview = results[0];

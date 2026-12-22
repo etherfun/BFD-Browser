@@ -1698,6 +1698,55 @@
             min-width: 6rem;
         }
 
+        /* Leaderboard category filter */
+        .rank-category-filter {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 6px;
+            margin: 0 0 12px;
+        }
+
+        .page-section .rank-category-chip {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            padding: .26rem .68rem;
+            border: 1px solid var(--border);
+            border-radius: 999px;
+            background: color-mix(in oklab, var(--surface-2) 76%, transparent);
+            color: var(--muted);
+            font-size: .78rem;
+            font-weight: 500;
+            line-height: 1.35;
+            white-space: nowrap;
+            text-decoration: none;
+            cursor: pointer;
+            user-select: none;
+            transition: color .16s ease, border-color .16s ease, background .16s ease;
+        }
+
+        .page-section button.rank-category-chip {
+            font-family: inherit;
+        }
+
+        .page-section .rank-category-chip:hover {
+            color: var(--text);
+            border-color: color-mix(in oklab, var(--brand) 38%, var(--border));
+            background: color-mix(in oklab, var(--surface-2) 88%, var(--brand-soft));
+        }
+
+        .page-section .rank-category-chip.is-active {
+            color: var(--brand);
+            border-color: color-mix(in oklab, var(--brand) 55%, var(--border));
+            background: var(--brand-soft);
+            font-weight: 600;
+        }
+
+        .page-section .rank-category-chip:focus-visible {
+            outline: 2px solid color-mix(in oklab, var(--brand) 75%, transparent);
+            outline-offset: 2px;
+        }
+
         /* Pagination */
         .table-pagination {
             padding: 12px 16px;
