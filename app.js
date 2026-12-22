@@ -761,29 +761,47 @@
         return { tiles: tiles, todayTiles: todayTiles, errorMessage: errors.length ? STATS_ERROR_MESSAGE : '', categories: categories, history: history };
     }
 
+    function parseLeaderboardPayload(payload, targetPage) {
+        if (!payload || !Array.isArray(payload.rows)) return null;
+        const rows = payload.rows.map(function (row) {
+            const userId = asText(row.publicUserID);
+            const userName = asText(row.userName);
+            return {
+                rank: asInt(row.rank, 0),
+                userId: userId,
+                displayName: userName && userName !== userId ? userName : userId,
+                submissions: asInt(row.submissions, 0),
+                skips: asInt(row.skips, 0),
+                savedDays: (asFloat(row.savedMs) / 86400000).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' 天',
+            };
+        });
+        const p = payload.pagination && typeof payload.pagination === 'object' ? payload.pagination : {};
+        const curPage = Math.max(1, asInt(p.page, targetPage));
+        const total = Math.max(0, asInt(p.total, rows.length));
+        const totalPages = Math.max(1, asInt(p.totalPages, 1));
+        return { rows: rows, page: curPage, total: total, totalPages: totalPages };
+    }
+
     async function fetchLeaderboard(sort, page) {
         const targetPage = Math.max(1, asInt(page, 1));
         try {
             const payload = await apiGet('leaderboard', { sort: sort, page: targetPage, limit: 10 });
-            if (!payload || !Array.isArray(payload.rows)) return null;
-            const rows = payload.rows.map(function (row) {
-                const userId = asText(row.publicUserID);
-                const userName = asText(row.userName);
-                return {
-                    rank: asInt(row.rank, 0),
-                    userId: userId,
-                    displayName: userName && userName !== userId ? userName : userId,
-                    submissions: asInt(row.submissions, 0),
-                    skips: asInt(row.skips, 0),
-                    savedDays: (asFloat(row.savedMs) / 86400000).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' 天',
-                };
-            });
-            const p = payload.pagination && typeof payload.pagination === 'object' ? payload.pagination : {};
-            const curPage = Math.max(1, asInt(p.page, targetPage));
-            const total = Math.max(0, asInt(p.total, rows.length));
-            const totalPages = Math.max(1, asInt(p.totalPages, 1));
-            return { rows: rows, page: curPage, total: total, totalPages: totalPages };
+            return parseLeaderboardPayload(payload, targetPage);
         } catch (error) {
+            if (targetPage > 1 && error instanceof ApiError && error.pageStatus === 400) {
+                try {
+                    const first = await apiGet('leaderboard', { sort: sort, page: 1, limit: 10 });
+                    const p = first && first.pagination && typeof first.pagination === 'object' ? first.pagination : {};
+                    const totalPages = Math.max(1, asInt(p.totalPages, 1));
+                    const clamped = Math.min(targetPage, totalPages);
+                    if (clamped !== targetPage) {
+                        const clampedPayload = await apiGet('leaderboard', { sort: sort, page: clamped, limit: 10 });
+                        return parseLeaderboardPayload(clampedPayload, clamped);
+                    }
+                } catch (retryError) {
+                    return null;
+                }
+            }
             return null;
         }
     }
@@ -812,6 +830,14 @@
                 '<td class="text-nowrap text-end">' + esc(row.savedDays) + '</td>' +
             '</tr>';
         }).join('');
+        const pageInput = '<li class="page-item page-item--page-input">' +
+                '<form class="page-jump-form" data-rank-jump novalidate>' +
+                    '<label class="page-link page-jump-control" for="leaderboardPageInput" title="点击页码输入, 按回车跳转">' +
+                        '<input class="page-input" id="leaderboardPageInput" name="rank_page" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="9" autocomplete="off" data-max-pages="' + esc(totalPages) + '" data-current-page="' + esc(curPage) + '" value="' + esc(curPage) + '" aria-label="页码, 输入后按回车跳转"' + (loading ? ' disabled' : '') + '>' +
+                        '<span class="page-total">/ ' + esc(totalPages) + '</span>' +
+                    '</label>' +
+                '</form>' +
+            '</li>';
         const pager = totalPages > 1
             ? '<div class="table-pagination-inner mt-3">' +
                 '<div class="table-summary">第 ' + esc(curPage) + ' / ' + esc(totalPages) + ' 页 · 共 ' + esc(fmtNumber(total)) + ' 位</div>' +
@@ -821,7 +847,7 @@
                             ? '<button type="button" class="page-link" data-rank-page="' + (curPage - 1) + '">上一页</button>'
                             : '<span class="page-link">上一页</span>') +
                     '</li>' +
-                    '<li class="page-item disabled"><span class="page-link">' + esc(curPage) + ' / ' + esc(totalPages) + '</span></li>' +
+                    pageInput +
                     '<li class="page-item' + (curPage >= totalPages || loading ? ' disabled' : '') + '">' +
                         (curPage < totalPages && !loading
                             ? '<button type="button" class="page-link" data-rank-page="' + (curPage + 1) + '">下一页</button>'
@@ -897,12 +923,16 @@
         let currentLeaderboard = { rows: [], page: 1, total: 0, totalPages: 1 };
 
         async function loadLeaderboard(nextSort, nextPage) {
-            activeSort = nextSort;
-            activePage = nextPage;
-            renderLeaderboard(currentLeaderboard, activeSort, true);
-            const nextData = await fetchLeaderboard(activeSort, activePage);
+            const targetSort = nextSort;
+            const targetPage = Math.max(1, asInt(nextPage, 1));
+            renderLeaderboard(currentLeaderboard, targetSort, true);
+            const nextData = await fetchLeaderboard(targetSort, targetPage);
             if (token !== currentToken) return;
-            if (nextData && nextData.rows.length) currentLeaderboard = nextData;
+            if (nextData && nextData.rows.length) {
+                currentLeaderboard = nextData;
+                activeSort = targetSort;
+                activePage = nextData.page;
+            }
             renderLeaderboard(currentLeaderboard, activeSort, false);
         }
 
@@ -931,6 +961,47 @@
                     loadLeaderboard(activeSort, nextPage);
                 });
             });
+            const jumpForm = section.querySelector('[data-rank-jump]');
+            const jumpInput = section.querySelector('#leaderboardPageInput');
+            if (jumpForm && jumpInput) {
+                let committing = false;
+                jumpInput.addEventListener('focus', function () {
+                    try { jumpInput.select(); } catch (error) {}
+                });
+                jumpInput.addEventListener('click', function () {
+                    try { jumpInput.select(); } catch (error) {}
+                });
+                jumpInput.addEventListener('blur', function () {
+                    if (!committing) jumpInput.value = String(activePage);
+                });
+                jumpInput.addEventListener('keydown', function (event) {
+                    if (event.key === 'Escape') {
+                        event.preventDefault();
+                        committing = false;
+                        jumpInput.value = String(activePage);
+                        jumpInput.blur();
+                    }
+                });
+                jumpForm.addEventListener('submit', function (event) {
+                    event.preventDefault();
+                    const totalPages = Math.max(1, asInt(currentLeaderboard.totalPages, 1));
+                    const raw = String(jumpInput.value || '').trim();
+                    if (!/^\d+$/.test(raw)) {
+                        jumpInput.value = String(activePage);
+                        try { jumpInput.select(); } catch (error) {}
+                        return;
+                    }
+                    let target = parseInt(raw, 10);
+                    target = Math.min(totalPages, Math.max(1, target));
+                    jumpInput.value = String(target);
+                    if (target === activePage) {
+                        jumpInput.blur();
+                        return;
+                    }
+                    committing = true;
+                    loadLeaderboard(activeSort, target);
+                });
+            }
         }
 
         try {
@@ -940,7 +1011,10 @@
             ]);
             if (token !== currentToken) return;
             const overview = results[0];
-            if (results[1]) currentLeaderboard = results[1];
+            if (results[1] && results[1].rows.length) {
+                currentLeaderboard = results[1];
+                activePage = results[1].page;
+            }
             const slot = document.getElementById('overviewSlot');
             if (slot) slot.outerHTML = overviewSectionHtml(overview.tiles, overview.errorMessage);
             const todaySlot = document.getElementById('todaySlot');
