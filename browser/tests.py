@@ -356,10 +356,14 @@ class FakeApiClient:
             'totalSubmissions': 3_000,
             'minutesSaved': 50_000,
         }
-        self.total_stats_error = None
+        self.total_stats_error = SponsorBlockApiNotFound(
+            'getTotalStats unavailable', status_code=404
+        )
         self.total_stats_calls = []
         self.days_saved_result = {'daysSaved': '12345.67'}
-        self.days_saved_error = None
+        self.days_saved_error = SponsorBlockApiNotFound(
+            'getDaysSavedFormatted unavailable', status_code=404
+        )
         self.days_saved_calls = []
 
         self.community_stats_calls = []
@@ -390,9 +394,7 @@ class FakeApiClient:
                 {'date': '2026-12-14', 'submissions': 150, 'skips': 3000, 'savedMs': 86_400_000},
             ],
         }
-        self.overview_error = SponsorBlockApiNotFound(
-            'overview unavailable', status_code=404
-        )
+        self.overview_error = None
 
         self.leaderboard_calls = []
         self.leaderboard_max_page = None
@@ -1103,7 +1105,23 @@ class ApiDataLayerTests(SimpleTestCase):
         self.assertEqual(self.api.contribution_stats_calls, [])
         self.assertEqual(self.api.segment_info_calls, [])
 
+    def test_overview_stats_use_overview_api_first(self):
+        tiles, error = fetch_overview_stats(client=self.api)
+
+        self.assertIsNone(error)
+        self.assertEqual([tile['label'] for tile in tiles], [
+            '累计跳过', '累计提交', '贡献用户', '覆盖视频', '累计节省',
+        ])
+        self.assertEqual(tiles[0]['value'], '654,321 次')
+        self.assertEqual(tiles[-1]['value'], '2.00 天')
+        self.assertEqual(self.api.overview_calls, [True])
+        self.assertEqual(self.api.total_stats_calls, [])
+        self.assertEqual(self.api.days_saved_calls, [])
+        self.assertEqual(self.api.community_stats_calls, [])
+
     def test_overview_stats_fall_back_to_minutes_when_days_endpoint_fails(self):
+        self.api.overview_error = SponsorBlockApiNotFound('overview missing', status_code=404)
+        self.api.total_stats_error = None
         self.api.total_stats_result['minutesSaved'] = 2880
         self.api.days_saved_error = SponsorBlockApiUnavailable('days down')
 
@@ -1115,6 +1133,8 @@ class ApiDataLayerTests(SimpleTestCase):
         self.assertEqual(self.api.total_stats_calls, [True])
 
     def test_overview_stats_ignore_missing_values(self):
+        self.api.overview_error = SponsorBlockApiNotFound('overview missing', status_code=404)
+        self.api.total_stats_error = None
         self.api.total_stats_result = {'viewCount': 5}
         self.api.days_saved_error = SponsorBlockApiUnavailable('days down')
 
@@ -1125,6 +1145,7 @@ class ApiDataLayerTests(SimpleTestCase):
         self.assertEqual(tiles[0]['value'], '5 次')
 
     def test_overview_stats_fall_back_to_community_stats(self):
+        self.api.overview_error = SponsorBlockApiNotFound('overview missing', status_code=404)
         self.api.total_stats_error = SponsorBlockApiNotFound('legacy total missing', status_code=404)
         self.api.days_saved_error = SponsorBlockApiNotFound('legacy days missing', status_code=404)
         self.api.community_stats_error = None
@@ -1141,10 +1162,17 @@ class ApiDataLayerTests(SimpleTestCase):
         self.assertEqual(self.api.community_stats_calls, [True])
 
     def test_overview_stats_do_not_call_community_stats_when_legacy_works(self):
+        self.api.overview_error = SponsorBlockApiNotFound('overview missing', status_code=404)
+        self.api.total_stats_error = None
+        self.api.days_saved_error = None
+
         tiles, error = fetch_overview_stats(client=self.api)
 
         self.assertIsNone(error)
         self.assertEqual(self.api.community_stats_calls, [])
+        self.assertEqual(self.api.overview_calls, [True])
+        self.assertEqual(self.api.total_stats_calls, [True])
+        self.assertEqual(self.api.days_saved_calls, [True])
 
     def test_friendly_api_error_mentions_status(self):
         self.assertIn('HTTP 429', friendly_api_error(
@@ -1174,15 +1202,20 @@ class BrowserViewTests(SimpleTestCase):
         self.assertContains(response, '快速检索')
         self.assertContains(response, '平台概览')
         self.assertContains(response, '累计跳过')
-        self.assertContains(response, '2,000,000 次')
-        self.assertContains(response, '12,345 人')
-        self.assertContains(response, '1,000 人')
-        self.assertContains(response, '12,345.67 天')
+        self.assertContains(response, '654,321 次')
+        self.assertContains(response, '123,456 个片段')
+        self.assertContains(response, '5,432 人')
+        self.assertContains(response, '9,876 个')
+        self.assertContains(response, '2.00 天')
+        self.assertContains(response, '今日提交')
+        self.assertContains(response, '200 个片段')
         self.assertContains(response, 'https://api.example.test/api')
         self.assertContains(response, '数据通过 SponsorBlock 兼容 API 按需获取')
         self.assertNotContains(response, '数据更新时间')
-        self.assertEqual(self.api.total_stats_calls, [True])
-        self.assertEqual(self.api.days_saved_calls, [True])
+        self.assertEqual(self.api.overview_calls, [True])
+        self.assertEqual(self.api.total_stats_calls, [])
+        self.assertEqual(self.api.days_saved_calls, [])
+        self.assertEqual(self.api.community_stats_calls, [])
 
     def test_home_has_no_top_hero_and_uses_new_brand(self):
         response = self.client.get('/')
@@ -1198,6 +1231,7 @@ class BrowserViewTests(SimpleTestCase):
         self.assertContains(response, '我将闪电般空降 · 片段查看器')
 
     def test_home_stats_failure_still_renders(self):
+        self.api.overview_error = SponsorBlockApiUnavailable('down', status_code=503)
         self.api.total_stats_error = SponsorBlockApiUnavailable('down', status_code=503)
         self.api.days_saved_error = SponsorBlockApiUnavailable('down', status_code=503)
 
@@ -1207,9 +1241,13 @@ class BrowserViewTests(SimpleTestCase):
         self.assertContains(response, '快速检索')
         self.assertContains(response, '部分平台统计暂时无法从 SponsorBlock API 获取.')
         self.assertNotContains(response, '累计跳过')
+        self.assertEqual(self.api.overview_calls, [True])
+        self.assertEqual(self.api.total_stats_calls, [True])
+        self.assertEqual(self.api.days_saved_calls, [True])
         self.assertEqual(self.api.community_stats_calls, [True])
 
     def test_home_stats_fall_back_to_community_stats(self):
+        self.api.overview_error = SponsorBlockApiNotFound('gone', status_code=404)
         self.api.total_stats_error = SponsorBlockApiNotFound('gone', status_code=404)
         self.api.days_saved_error = SponsorBlockApiNotFound('gone', status_code=404)
         self.api.community_stats_error = None
@@ -1224,9 +1262,31 @@ class BrowserViewTests(SimpleTestCase):
         self.assertNotContains(response, '部分平台统计暂时无法从 SponsorBlock API 获取.')
         self.assertEqual(self.api.community_stats_calls, [True])
 
-    def test_home_falls_back_to_overview_before_community_stats_and_renders_leaderboard(self):
-        self.api.total_stats_error = SponsorBlockApiNotFound('gone', status_code=404)
-        self.api.days_saved_error = SponsorBlockApiNotFound('gone', status_code=404)
+    def test_home_stats_fall_back_to_legacy_when_overview_unavailable(self):
+        self.api.overview_error = SponsorBlockApiNotFound('gone', status_code=404)
+        self.api.total_stats_error = None
+        self.api.days_saved_error = None
+        self.api.community_stats_error = None
+        self.api.leaderboard_error = None
+
+        response = self.client.get('/')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, '2,000,000 次')
+        self.assertContains(response, '12,345 人')
+        self.assertContains(response, '1,000 人')
+        self.assertContains(response, '12,345.67 天')
+        self.assertContains(response, '今日共省')
+        self.assertContains(response, '1.00 天')
+        self.assertContains(response, '今日跳过')
+        self.assertContains(response, '今日贡献者')
+        self.assertNotContains(response, '部分平台统计暂时无法从 SponsorBlock API 获取.')
+        self.assertEqual(self.api.overview_calls, [True])
+        self.assertEqual(self.api.total_stats_calls, [True])
+        self.assertEqual(self.api.days_saved_calls, [True])
+        self.assertEqual(self.api.community_stats_calls, [True])
+
+    def test_home_prefers_overview_api_and_renders_leaderboard(self):
         self.api.overview_error = None
         self.api.community_stats_error = None
         self.api.leaderboard_error = None
@@ -1238,10 +1298,8 @@ class BrowserViewTests(SimpleTestCase):
         self.assertContains(response, '9,876 个')
         self.assertContains(response, '2.00 天')
         self.assertContains(response, '今日数据')
-        self.assertContains(response, '今日共省')
-        self.assertContains(response, '1.00 天')
-        self.assertContains(response, '今日跳过')
-        self.assertContains(response, '今日贡献者')
+        self.assertContains(response, '今日提交')
+        self.assertContains(response, '200 个片段')
         self.assertContains(response, '累计片段分类')
         self.assertContains(response, 'AIGC 内容')
         self.assertContains(response, '近 7 日趋势')
@@ -1250,7 +1308,9 @@ class BrowserViewTests(SimpleTestCase):
         self.assertContains(response, '榜一大佬')
         self.assertContains(response, f'/userid/{USER1}/')
         self.assertEqual(self.api.overview_calls, [True])
-        self.assertEqual(self.api.community_stats_calls, [True])
+        self.assertEqual(self.api.total_stats_calls, [])
+        self.assertEqual(self.api.days_saved_calls, [])
+        self.assertEqual(self.api.community_stats_calls, [])
         self.assertEqual(self.api.leaderboard_calls, [
             {'sort': 'skips', 'page': 1, 'limit': 10, 'category': None},
         ])

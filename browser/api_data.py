@@ -1175,6 +1175,45 @@ def _overview_history(overview, *, limit: int = 7) -> list[dict]:
     return rows
 
 
+def _overview_today_tiles(overview) -> list[dict]:
+    """Build today's tiles from the latest ``overview.history`` entry."""
+    if not isinstance(overview, dict):
+        return []
+    raw_history = overview.get('history')
+    if not isinstance(raw_history, list):
+        return []
+    valid = [
+        item for item in raw_history
+        if isinstance(item, dict) and _as_text(item.get('date'))
+    ]
+    if not valid:
+        return []
+    latest = max(valid, key=lambda item: _as_text(item.get('date')))
+    today = _as_text(latest.get('date'))
+    suffix = f' ({today})' if today else ''
+    tiles: list[dict] = []
+    if latest.get('savedMs') is not None:
+        days = _as_float(latest.get('savedMs')) / 86_400_000
+        tiles.append({
+            'label': '今日共省',
+            'value': f'{days:,.2f} 天',
+            'hint': f'社区今日统计的节省时间{suffix}',
+        })
+    if latest.get('skips') is not None:
+        tiles.append({
+            'label': '今日跳过',
+            'value': f'{_format_number(latest.get("skips"))} 次',
+            'hint': f'社区今日统计的跳过次数{suffix}',
+        })
+    if latest.get('submissions') is not None:
+        tiles.append({
+            'label': '今日提交',
+            'value': f'{_format_number(latest.get("submissions"))} 个片段',
+            'hint': f'社区今日统计的提交片段{suffix}',
+        })
+    return tiles
+
+
 def _leaderboard_rows(payload) -> list[dict]:
     """Format ``leaderboard.rows`` for the homepage Top 10 table."""
     if not isinstance(payload, dict):
@@ -1202,98 +1241,103 @@ def _leaderboard_rows(payload) -> list[dict]:
 
 
 def _fetch_overview_bundle(api) -> tuple[list[dict], str | None, dict | None, bool]:
-    """Fetch homepage overview tiles plus optional ``overview`` payload."""
-    errors: list[str] = []
-    total = None
-    days = None
+    """Fetch homepage overview tiles plus optional ``overview`` payload.
 
-    with ThreadPoolExecutor(max_workers=2) as executor:
-        total_future = executor.submit(api.get_total_stats, count_contributing_users=True)
-        days_future = executor.submit(api.get_days_saved_formatted)
-        try:
-            total = total_future.result()
-        except SponsorBlockApiError as exc:
-            logger.warning('Could not load getTotalStats: %s', exc)
-            errors.append('total')
-        try:
-            days = days_future.result()
-        except SponsorBlockApiError as exc:
-            logger.warning('Could not load getDaysSavedFormatted: %s', exc)
-            errors.append('days')
-
+    The upstream API exposes ``overview`` (the source of the ``/community``
+    page) and no longer serves the legacy ``getTotalStats`` /
+    ``getDaysSavedFormatted`` endpoints. Older SponsorBlock-compatible servers
+    are still supported as a fallback when ``overview`` is unavailable.
+    """
     tiles: list[dict] = []
-    days_text = ''
-    if isinstance(days, dict):
-        raw_days = days.get('daysSaved')
-        if raw_days is not None and str(raw_days).strip():
-            try:
-                days_text = f'{float(raw_days):,.2f}'
-            except (TypeError, ValueError):
-                days_text = str(raw_days).strip()
-    minutes_saved = None
-
-    if isinstance(total, dict):
-        if total.get('viewCount') is not None:
-            tiles.append({
-                'label': '累计跳过',
-                'value': f'{_format_number(total.get("viewCount"))} 次',
-                'hint': '所有片段累计被跳过的次数',
-            })
-        if total.get('totalSubmissions') is not None:
-            tiles.append({
-                'label': '累计提交',
-                'value': f'{_format_number(total.get("totalSubmissions"))} 个片段',
-                'hint': '公开片段提交总量',
-            })
-        minutes_saved = total.get('minutesSaved')
-        if total.get('activeUsers') is not None and _as_int(total.get('activeUsers')) > 0:
-            tiles.append({
-                'label': '活跃用户',
-                'value': f'{_format_number(total.get("activeUsers"))} 人',
-                'hint': '扩展商店统计的公开安装量',
-            })
-        if total.get('userCount') is not None and _as_int(total.get('userCount')) > 0:
-            tiles.append({
-                'label': '贡献用户',
-                'value': f'{_format_number(total.get("userCount"))} 人',
-                'hint': '参与提交的用户数',
-            })
-        if not tiles:
-            errors.append('total')
-
-    if not days_text and minutes_saved is not None:
-        days_text = _format_days_from_minutes(minutes_saved)
-    if days_text:
-        tiles.append({
-            'label': '累计节省',
-            'value': f'{days_text} 天',
-            'hint': '按观看次数估算的节省时间',
-        })
-
     overview_payload: dict | None = None
-    if not tiles and not days_text:
-        try:
-            candidate = api.get_overview()
-        except SponsorBlockApiError as exc:
-            logger.warning('Could not load overview fallback: %s', exc)
-        else:
-            overview_tiles = _overview_tiles(candidate)
-            if overview_tiles:
-                tiles = overview_tiles
-                overview_payload = candidate
-                errors = []
+    try:
+        candidate = api.get_overview()
+    except SponsorBlockApiError as exc:
+        logger.warning('Could not load overview: %s', exc)
+    else:
+        overview_tiles = _overview_tiles(candidate)
+        if overview_tiles:
+            tiles = overview_tiles
+            overview_payload = candidate
 
+    errors: list[str] = []
     used_community_fallback = False
-    if not tiles and not days_text:
-        try:
-            community_tiles = _community_overview_tiles(api.get_community_stats())
-        except SponsorBlockApiError as exc:
-            logger.warning('Could not load communityStats fallback: %s', exc)
-        else:
-            if community_tiles:
-                tiles = community_tiles
-                used_community_fallback = True
-                errors = []
+    if not tiles:
+        total = None
+        days = None
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            total_future = executor.submit(api.get_total_stats, count_contributing_users=True)
+            days_future = executor.submit(api.get_days_saved_formatted)
+            try:
+                total = total_future.result()
+            except SponsorBlockApiError as exc:
+                logger.warning('Could not load getTotalStats: %s', exc)
+                errors.append('total')
+            try:
+                days = days_future.result()
+            except SponsorBlockApiError as exc:
+                logger.warning('Could not load getDaysSavedFormatted: %s', exc)
+                errors.append('days')
+
+        days_text = ''
+        if isinstance(days, dict):
+            raw_days = days.get('daysSaved')
+            if raw_days is not None and str(raw_days).strip():
+                try:
+                    days_text = f'{float(raw_days):,.2f}'
+                except (TypeError, ValueError):
+                    days_text = str(raw_days).strip()
+        minutes_saved = None
+
+        if isinstance(total, dict):
+            if total.get('viewCount') is not None:
+                tiles.append({
+                    'label': '累计跳过',
+                    'value': f'{_format_number(total.get("viewCount"))} 次',
+                    'hint': '所有片段累计被跳过的次数',
+                })
+            if total.get('totalSubmissions') is not None:
+                tiles.append({
+                    'label': '累计提交',
+                    'value': f'{_format_number(total.get("totalSubmissions"))} 个片段',
+                    'hint': '公开片段提交总量',
+                })
+            minutes_saved = total.get('minutesSaved')
+            if total.get('activeUsers') is not None and _as_int(total.get('activeUsers')) > 0:
+                tiles.append({
+                    'label': '活跃用户',
+                    'value': f'{_format_number(total.get("activeUsers"))} 人',
+                    'hint': '扩展商店统计的公开安装量',
+                })
+            if total.get('userCount') is not None and _as_int(total.get('userCount')) > 0:
+                tiles.append({
+                    'label': '贡献用户',
+                    'value': f'{_format_number(total.get("userCount"))} 人',
+                    'hint': '参与提交的用户数',
+                })
+            if not tiles:
+                errors.append('total')
+
+        if not days_text and minutes_saved is not None:
+            days_text = _format_days_from_minutes(minutes_saved)
+        if days_text:
+            tiles.append({
+                'label': '累计节省',
+                'value': f'{days_text} 天',
+                'hint': '按观看次数估算的节省时间',
+            })
+
+        if not tiles and not days_text:
+            try:
+                community_tiles = _community_overview_tiles(api.get_community_stats())
+            except SponsorBlockApiError as exc:
+                logger.warning('Could not load communityStats fallback: %s', exc)
+            else:
+                if community_tiles:
+                    tiles = community_tiles
+                    used_community_fallback = True
+                    errors = []
 
     error_message = None
     if errors:
@@ -1323,10 +1367,13 @@ def fetch_home_dashboard(
 
     today_stats: list[dict] = []
     if tiles and not used_community_fallback:
-        try:
-            today_stats = _community_overview_tiles(api.get_community_stats())
-        except SponsorBlockApiError as exc:
-            logger.warning('Could not load communityStats: %s', exc)
+        if overview_payload is not None:
+            today_stats = _overview_today_tiles(overview_payload)
+        if not today_stats:
+            try:
+                today_stats = _community_overview_tiles(api.get_community_stats())
+            except SponsorBlockApiError as exc:
+                logger.warning('Could not load communityStats: %s', exc)
 
     leaderboard_rows: list[dict] = []
     leaderboard_page = normalized_page
