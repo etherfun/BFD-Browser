@@ -586,6 +586,53 @@
         return communityTiles;
     }
 
+    function overviewTotalsTiles(overview) {
+        if (!overview || typeof overview !== 'object' || !overview.totals || typeof overview.totals !== 'object') return [];
+        const totals = overview.totals;
+        const overviewTiles = [];
+        if (totals.skips !== undefined && totals.skips !== null) {
+            overviewTiles.push({ label: '累计跳过', value: fmtNumber(totals.skips) + ' 次', hint: '全站累计被跳过的次数' });
+        }
+        if (totals.segments !== undefined && totals.segments !== null) {
+            overviewTiles.push({ label: '累计提交', value: fmtNumber(totals.segments) + ' 个片段', hint: '全站已标记片段总量' });
+        }
+        if (totals.contributors !== undefined && totals.contributors !== null) {
+            overviewTiles.push({ label: '贡献用户', value: fmtNumber(totals.contributors) + ' 人', hint: '参与贡献的用户数' });
+        }
+        if (totals.videos !== undefined && totals.videos !== null) {
+            overviewTiles.push({ label: '覆盖视频', value: fmtNumber(totals.videos) + ' 个', hint: '已标记片段的视频数量' });
+        }
+        if (totals.savedMs !== undefined && totals.savedMs !== null) {
+            const days = asFloat(totals.savedMs) / 86400000;
+            overviewTiles.push({ label: '累计节省', value: days.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' 天', hint: '全站累计节省时间' });
+        }
+        return overviewTiles;
+    }
+
+    function overviewTodayTiles(overview) {
+        if (!overview || typeof overview !== 'object' || !Array.isArray(overview.history)) return [];
+        const items = overview.history.filter(function (item) {
+            return item && typeof item === 'object' && asText(item.date);
+        });
+        if (!items.length) return [];
+        items.sort(function (a, b) { return asText(b.date).localeCompare(asText(a.date)); });
+        const latest = items[0];
+        const today = asText(latest.date);
+        const suffix = today ? ' (' + today + ')' : '';
+        const todayTiles = [];
+        if (latest.savedMs !== undefined && latest.savedMs !== null) {
+            const days = asFloat(latest.savedMs) / 86400000;
+            todayTiles.push({ label: '今日共省', value: days.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' 天', hint: '社区今日统计的节省时间' + suffix });
+        }
+        if (latest.skips !== undefined && latest.skips !== null) {
+            todayTiles.push({ label: '今日跳过', value: fmtNumber(latest.skips) + ' 次', hint: '社区今日统计的跳过次数' + suffix });
+        }
+        if (latest.submissions !== undefined && latest.submissions !== null) {
+            todayTiles.push({ label: '今日提交', value: fmtNumber(latest.submissions) + ' 个片段', hint: '社区今日统计的提交片段' + suffix });
+        }
+        return todayTiles;
+    }
+
     function todayStatsSectionHtml(todayTiles) {
         if (!todayTiles.length) return '';
         const cards = '<div class="overview-grid">' + todayTiles.map(function (stat) {
@@ -629,81 +676,64 @@
 
     async function fetchOverviewStats() {
         const errors = [];
-        let total = null;
-        let days = null;
-        const results = await Promise.allSettled([
-            apiGet('getTotalStats', { countContributingUsers: true }),
-            apiGet('getDaysSavedFormatted', {}),
-        ]);
-        if (results[0].status === 'fulfilled') total = results[0].value;
-        else errors.push('total');
-        if (results[1].status === 'fulfilled') days = results[1].value;
-        else errors.push('days');
-
-        const tiles = [];
-        let daysText = '';
-        if (days && typeof days === 'object' && days.daysSaved !== undefined && days.daysSaved !== null && String(days.daysSaved).trim() !== '') {
-            const parsed = Number(days.daysSaved);
-            daysText = Number.isFinite(parsed) ? parsed.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : String(days.daysSaved).trim();
-        }
-        let minutesSaved = null;
-        if (total && typeof total === 'object') {
-            if (total.viewCount !== undefined && total.viewCount !== null) {
-                tiles.push({ label: '累计跳过', value: fmtNumber(total.viewCount) + ' 次', hint: '所有片段累计被跳过的次数' });
-            }
-            if (total.totalSubmissions !== undefined && total.totalSubmissions !== null) {
-                tiles.push({ label: '累计提交', value: fmtNumber(total.totalSubmissions) + ' 个片段', hint: '公开片段提交总量' });
-            }
-            minutesSaved = total.minutesSaved;
-            if (total.activeUsers !== undefined && total.activeUsers !== null && asInt(total.activeUsers, 0) > 0) {
-                tiles.push({ label: '活跃用户', value: fmtNumber(total.activeUsers) + ' 人', hint: '扩展商店统计的公开安装量' });
-            }
-            if (total.userCount !== undefined && total.userCount !== null && asInt(total.userCount, 0) > 0) {
-                tiles.push({ label: '贡献用户', value: fmtNumber(total.userCount) + ' 人', hint: '参与提交的用户数' });
-            }
-            if (!tiles.length) errors.push('total');
-        }
-        if (!daysText && minutesSaved !== null && minutesSaved !== undefined) {
-            daysText = (asFloat(minutesSaved) / 60 / 24).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-        }
-        if (daysText) {
-            tiles.push({ label: '累计节省', value: daysText + ' 天', hint: '按观看次数估算的节省时间' });
-        }
+        let tiles = [];
         let overviewPayload = null;
-        if (!tiles.length && !daysText) {
-            try {
-                const overview = await apiGet('overview', {});
-                if (overview && typeof overview === 'object' && overview.totals && typeof overview.totals === 'object') {
-                    const totals = overview.totals;
-                    const overviewTiles = [];
-                    if (totals.skips !== undefined && totals.skips !== null) {
-                        overviewTiles.push({ label: '累计跳过', value: fmtNumber(totals.skips) + ' 次', hint: '全站累计被跳过的次数' });
-                    }
-                    if (totals.segments !== undefined && totals.segments !== null) {
-                        overviewTiles.push({ label: '累计提交', value: fmtNumber(totals.segments) + ' 个片段', hint: '全站已标记片段总量' });
-                    }
-                    if (totals.contributors !== undefined && totals.contributors !== null) {
-                        overviewTiles.push({ label: '贡献用户', value: fmtNumber(totals.contributors) + ' 人', hint: '参与贡献的用户数' });
-                    }
-                    if (totals.videos !== undefined && totals.videos !== null) {
-                        overviewTiles.push({ label: '覆盖视频', value: fmtNumber(totals.videos) + ' 个', hint: '已标记片段的视频数量' });
-                    }
-                    if (totals.savedMs !== undefined && totals.savedMs !== null) {
-                        const days2 = asFloat(totals.savedMs) / 86400000;
-                        overviewTiles.push({ label: '累计节省', value: days2.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' 天', hint: '全站累计节省时间' });
-                    }
-                    if (overviewTiles.length) {
-                        tiles.push.apply(tiles, overviewTiles);
-                        overviewPayload = overview;
-                        errors.length = 0;
-                    }
+        let usedCommunityFallback = false;
+
+        try {
+            const overview = await apiGet('overview', {});
+            const overviewTiles = overviewTotalsTiles(overview);
+            if (overviewTiles.length) {
+                tiles = overviewTiles;
+                overviewPayload = overview;
+            }
+        } catch (error) {
+            /* fall back to legacy SponsorBlock stats APIs */
+        }
+
+        if (!tiles.length) {
+            let total = null;
+            let days = null;
+            const results = await Promise.allSettled([
+                apiGet('getTotalStats', { countContributingUsers: true }),
+                apiGet('getDaysSavedFormatted', {}),
+            ]);
+            if (results[0].status === 'fulfilled') total = results[0].value;
+            else errors.push('total');
+            if (results[1].status === 'fulfilled') days = results[1].value;
+            else errors.push('days');
+
+            let daysText = '';
+            if (days && typeof days === 'object' && days.daysSaved !== undefined && days.daysSaved !== null && String(days.daysSaved).trim() !== '') {
+                const parsed = Number(days.daysSaved);
+                daysText = Number.isFinite(parsed) ? parsed.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : String(days.daysSaved).trim();
+            }
+            let minutesSaved = null;
+            if (total && typeof total === 'object') {
+                if (total.viewCount !== undefined && total.viewCount !== null) {
+                    tiles.push({ label: '累计跳过', value: fmtNumber(total.viewCount) + ' 次', hint: '所有片段累计被跳过的次数' });
                 }
-            } catch (error) {
-                /* fall through to communityStats */
+                if (total.totalSubmissions !== undefined && total.totalSubmissions !== null) {
+                    tiles.push({ label: '累计提交', value: fmtNumber(total.totalSubmissions) + ' 个片段', hint: '公开片段提交总量' });
+                }
+                minutesSaved = total.minutesSaved;
+                if (total.activeUsers !== undefined && total.activeUsers !== null && asInt(total.activeUsers, 0) > 0) {
+                    tiles.push({ label: '活跃用户', value: fmtNumber(total.activeUsers) + ' 人', hint: '扩展商店统计的公开安装量' });
+                }
+                if (total.userCount !== undefined && total.userCount !== null && asInt(total.userCount, 0) > 0) {
+                    tiles.push({ label: '贡献用户', value: fmtNumber(total.userCount) + ' 人', hint: '参与提交的用户数' });
+                }
+                if (!tiles.length) errors.push('total');
+            }
+            if (!daysText && minutesSaved !== null && minutesSaved !== undefined) {
+                daysText = (asFloat(minutesSaved) / 60 / 24).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+            }
+            if (daysText) {
+                tiles.push({ label: '累计节省', value: daysText + ' 天', hint: '按观看次数估算的节省时间' });
             }
         }
-        let usedCommunityFallback = false;
-        if (!tiles.length && !daysText) {
+
+        if (!tiles.length) {
             try {
                 const community = await apiGet('communityStats', {});
                 const communityTiles = communityOverviewTiles(community);
@@ -719,10 +749,13 @@
 
         let todayTiles = [];
         if (tiles.length && !usedCommunityFallback) {
-            try {
-                todayTiles = communityOverviewTiles(await apiGet('communityStats', {}));
-            } catch (error) {
-                /* today stats are optional */
+            if (overviewPayload) todayTiles = overviewTodayTiles(overviewPayload);
+            if (!todayTiles.length) {
+                try {
+                    todayTiles = communityOverviewTiles(await apiGet('communityStats', {}));
+                } catch (error) {
+                    /* today stats are optional */
+                }
             }
         }
 
