@@ -395,6 +395,7 @@ class FakeApiClient:
         )
 
         self.leaderboard_calls = []
+        self.leaderboard_max_page = None
         self.leaderboard_result = {
             'pagination': {
                 'page': 1,
@@ -527,7 +528,16 @@ class FakeApiClient:
         })
         if self.leaderboard_error is not None:
             raise self.leaderboard_error
-        return copy.deepcopy(self.leaderboard_result)
+        result = copy.deepcopy(self.leaderboard_result)
+        if self.leaderboard_max_page is not None:
+            if page > self.leaderboard_max_page:
+                raise SponsorBlockApiBadRequest(
+                    'leaderboard page out of range', status_code=400
+                )
+            pagination = result.get('pagination')
+            if isinstance(pagination, dict):
+                pagination['page'] = page
+        return result
 
     def skip_segments(
         self,
@@ -1256,6 +1266,57 @@ class BrowserViewTests(SimpleTestCase):
         self.assertContains(response, '?rank_sort=submissions&rank_page=2')
         self.assertEqual(self.api.leaderboard_calls, [
             {'sort': 'submissions', 'page': 2, 'limit': 10, 'category': None},
+        ])
+
+    def test_home_leaderboard_pagination_has_page_input_and_formatted_summary(self):
+        self.api.leaderboard_error = None
+        self.api.leaderboard_result['pagination'].update({
+            'page': 2,
+            'total': 12345,
+            'totalPages': 1235,
+        })
+
+        response = self.client.get('/?rank_sort=skips&rank_page=2')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, '共 12,345 位贡献者')
+        self.assertContains(response, '第 2 / 1235 页 · 共 12,345 位')
+        self.assertContains(response, 'id="leaderboardPageInput"')
+        self.assertContains(response, 'name="rank_page"')
+        self.assertContains(response, 'type="text" inputmode="numeric" pattern="[0-9]*"')
+        self.assertContains(response, 'data-max-pages="1235" data-current-page="2" value="2"')
+        self.assertContains(response, 'name="rank_sort" value="skips"')
+        self.assertContains(response, 'href="?rank_sort=skips&rank_page=1"')
+        self.assertContains(response, 'href="?rank_sort=skips&rank_page=3"')
+        self.assertContains(response, 'page-jump-control')
+        self.assertNotContains(response, 'pagination-jump')
+        self.assertNotContains(response, 'page-jump-btn')
+        self.assertNotContains(response, '跳至')
+
+    def test_home_leaderboard_out_of_range_page_clamps_to_last_page(self):
+        self.api.leaderboard_error = None
+        self.api.leaderboard_max_page = 3
+
+        response = self.client.get('/?rank_sort=submissions&rank_page=999')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, '第 3 / 3 页 · 共 25 位')
+        self.assertContains(response, 'data-max-pages="3" data-current-page="3" value="3"')
+        self.assertEqual(self.api.leaderboard_calls, [
+            {'sort': 'submissions', 'page': 999, 'limit': 10, 'category': None},
+            {'sort': 'submissions', 'page': 1, 'limit': 10, 'category': None},
+            {'sort': 'submissions', 'page': 3, 'limit': 10, 'category': None},
+        ])
+
+    def test_home_leaderboard_invalid_page_defaults_to_first_page(self):
+        self.api.leaderboard_error = None
+
+        response = self.client.get('/?rank_page=abc')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, '第 1 / 3 页 · 共 25 位')
+        self.assertEqual(self.api.leaderboard_calls, [
+            {'sort': 'submissions', 'page': 1, 'limit': 10, 'category': None},
         ])
 
     def test_home_redirects_video_ids_and_urls(self):

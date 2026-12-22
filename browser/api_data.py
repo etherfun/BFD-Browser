@@ -1333,11 +1333,34 @@ def fetch_home_dashboard(
     leaderboard_total = 0
     leaderboard_total_pages = 1
     try:
-        leaderboard_payload = api.get_leaderboard(
-            sort=normalized_sort,
-            page=normalized_page,
-            limit=leaderboard_limit,
-        )
+        try:
+            leaderboard_payload = api.get_leaderboard(
+                sort=normalized_sort,
+                page=normalized_page,
+                limit=leaderboard_limit,
+            )
+        except SponsorBlockApiBadRequest:
+            if normalized_page <= 1:
+                raise
+            first_payload = api.get_leaderboard(
+                sort=normalized_sort,
+                page=1,
+                limit=leaderboard_limit,
+            )
+            first_pagination = first_payload.get('pagination') if isinstance(first_payload, dict) else None
+            first_total_pages = (
+                max(1, _as_int(first_pagination.get('totalPages'), 1))
+                if isinstance(first_pagination, dict)
+                else 1
+            )
+            clamped_page = min(normalized_page, first_total_pages)
+            if clamped_page == normalized_page:
+                raise
+            leaderboard_payload = api.get_leaderboard(
+                sort=normalized_sort,
+                page=clamped_page,
+                limit=leaderboard_limit,
+            )
         leaderboard_rows = _leaderboard_rows(leaderboard_payload)
         pagination = leaderboard_payload.get('pagination') if isinstance(leaderboard_payload, dict) else None
         if isinstance(pagination, dict):
@@ -1359,6 +1382,7 @@ def fetch_home_dashboard(
         'leaderboard_sort': normalized_sort,
         'leaderboard_page': leaderboard_page,
         'leaderboard_total': leaderboard_total,
+        'leaderboard_total_display': f'{leaderboard_total:,}',
         'leaderboard_total_pages': leaderboard_total_pages,
         'leaderboard_has_previous': leaderboard_page > 1,
         'leaderboard_has_next': leaderboard_page < leaderboard_total_pages,

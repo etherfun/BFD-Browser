@@ -1763,18 +1763,115 @@
             white-space: nowrap;
         }
 
-        .page-link:hover {
-            background: var(--brand-soft);
+        .table-pagination-inner .page-link,
+        html.dark .table-pagination-inner .page-link {
             color: var(--brand);
+            background: transparent;
+            border-color: var(--border);
+        }
+
+        button.page-link {
+            font-family: inherit;
+            line-height: inherit;
+            cursor: pointer;
+        }
+
+        .table-pagination-inner .page-link:hover,
+        html.dark .table-pagination-inner .page-link:hover {
+            color: var(--brand-2);
+            background: var(--brand-soft);
             border-color: color-mix(in oklab, var(--brand) 35%, var(--border));
         }
 
-        a.page-link {
-            color: var(--brand);
+        .table-pagination-inner .page-link:focus,
+        html.dark .table-pagination-inner .page-link:focus {
+            color: var(--brand-2);
+            background: var(--brand-soft);
+            border-color: color-mix(in oklab, var(--brand) 35%, var(--border));
+            box-shadow: 0 0 0 3px var(--brand-soft);
         }
 
-        a.page-link:hover {
+        .table-pagination-inner .page-item.disabled .page-link,
+        html.dark .table-pagination-inner .page-item.disabled .page-link {
+            color: color-mix(in oklab, var(--muted) 62%, transparent);
+            background: transparent;
+            border-color: var(--border);
+        }
+
+        .table-pagination-inner button.page-link:disabled,
+        html.dark .table-pagination-inner button.page-link:disabled {
+            color: var(--muted);
+            opacity: .55;
+            cursor: default;
+        }
+
+        .page-item--page-input {
+            display: inline-flex;
+        }
+
+        .page-jump-form {
+            display: inline-flex;
+            margin: 0;
+        }
+
+        .table-pagination-inner .page-jump-control,
+        html.dark .table-pagination-inner .page-jump-control {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 2px;
+            height: 33px;
+            padding: 0 .55rem 0 .15rem;
+            line-height: 1;
+            cursor: text;
+        }
+
+        .table-pagination-inner .page-jump-control:focus-within,
+        html.dark .table-pagination-inner .page-jump-control:focus-within {
             color: var(--brand-2);
+            background: var(--brand-soft);
+            border-color: color-mix(in oklab, var(--brand) 55%, var(--border));
+            box-shadow: 0 0 0 3px var(--brand-soft);
+        }
+
+        .page-jump-control .page-input {
+            width: 3.1rem;
+            height: 100%;
+            padding: 0;
+            border: 0;
+            border-radius: 0;
+            background: transparent;
+            color: inherit;
+            font-family: inherit;
+            font-size: .82rem;
+            font-weight: 600;
+            line-height: 1;
+            text-align: right;
+            font-variant-numeric: tabular-nums;
+            cursor: text;
+            -moz-appearance: textfield;
+            appearance: textfield;
+        }
+
+        .page-jump-control .page-input:focus {
+            outline: none;
+        }
+
+        .page-jump-control .page-input:disabled {
+            opacity: .55;
+            cursor: default;
+        }
+
+        .page-jump-control .page-input::-webkit-outer-spin-button,
+        .page-jump-control .page-input::-webkit-inner-spin-button {
+            margin: 0;
+            -webkit-appearance: none;
+        }
+
+        .page-jump-control .page-total {
+            color: var(--muted);
+            font-size: .82rem;
+            white-space: nowrap;
         }
 
         /* Breakdown lists / match cards */

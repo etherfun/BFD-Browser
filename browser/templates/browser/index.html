@@ -134,7 +134,7 @@
     <div class="section-head">
         <h2 class="section-title">贡献排行榜</h2>
         <div class="d-flex flex-wrap align-items-center gap-2">
-            {% if leaderboard_total %}<span class="section-sub">共 {{ leaderboard_total }} 位贡献者</span>{% endif %}
+            {% if leaderboard_total %}<span class="section-sub">共 {{ leaderboard_total_display }} 位贡献者</span>{% endif %}
             <a href="?rank_sort=submissions" class="btn btn-sm {% if leaderboard_sort == 'submissions' %}btn-primary{% else %}btn-secondary{% endif %}">提交片段</a>
             <a href="?rank_sort=skips" class="btn btn-sm {% if leaderboard_sort == 'skips' %}btn-primary{% else %}btn-secondary{% endif %}">跳过次数</a>
             <a href="?rank_sort=saved" class="btn btn-sm {% if leaderboard_sort == 'saved' %}btn-primary{% else %}btn-secondary{% endif %}">节省时间</a>
@@ -168,7 +168,7 @@
     </div>
     {% if leaderboard_total_pages > 1 %}
     <div class="table-pagination-inner mt-3">
-        <div class="table-summary">第 {{ leaderboard_page }} / {{ leaderboard_total_pages }} 页 · 共 {{ leaderboard_total }} 位</div>
+        <div class="table-summary">第 {{ leaderboard_page }} / {{ leaderboard_total_pages }} 页 · 共 {{ leaderboard_total_display }} 位</div>
         <nav aria-label="排行榜分页">
             <ul class="pagination mb-0">
                 <li class="page-item{% if not leaderboard_has_previous %} disabled{% endif %}">
@@ -178,7 +178,15 @@
                     <span class="page-link">上一页</span>
                     {% endif %}
                 </li>
-                <li class="page-item disabled"><span class="page-link">{{ leaderboard_page }} / {{ leaderboard_total_pages }}</span></li>
+                <li class="page-item page-item--page-input">
+                    <form class="page-jump-form" method="get" action="{% url 'index' %}" novalidate>
+                        <input type="hidden" name="rank_sort" value="{{ leaderboard_sort }}">
+                        <label class="page-link page-jump-control" for="leaderboardPageInput" title="点击页码输入, 按回车跳转">
+                            <input class="page-input" id="leaderboardPageInput" name="rank_page" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="9" autocomplete="off" data-max-pages="{{ leaderboard_total_pages }}" data-current-page="{{ leaderboard_page }}" value="{{ leaderboard_page }}" aria-label="页码, 输入后按回车跳转">
+                            <span class="page-total">/ {{ leaderboard_total_pages }}</span>
+                        </label>
+                    </form>
+                </li>
                 <li class="page-item{% if not leaderboard_has_next %} disabled{% endif %}">
                     {% if leaderboard_has_next %}
                     <a class="page-link" href="?rank_sort={{ leaderboard_sort }}&rank_page={{ leaderboard_page|add:'1' }}" rel="next">下一页</a>
@@ -276,4 +284,51 @@
 </section>
 
 {% block table %}{% endblock table %}
+{% if leaderboard_total_pages > 1 %}
+<script>
+(function () {
+    var form = document.querySelector('.page-jump-form');
+    if (!form) return;
+    var input = form.querySelector('#leaderboardPageInput');
+    if (!input) return;
+    var maxPage = Math.max(1, parseInt(input.getAttribute('data-max-pages'), 10) || 1);
+    var currentPage = Math.max(1, parseInt(input.getAttribute('data-current-page'), 10) || 1);
+    var submitting = false;
+    input.addEventListener('focus', function () {
+        try { input.select(); } catch (error) {}
+    });
+    input.addEventListener('click', function () {
+        try { input.select(); } catch (error) {}
+    });
+    input.addEventListener('blur', function () {
+        if (!submitting) input.value = String(currentPage);
+    });
+    input.addEventListener('keydown', function (event) {
+        if (event.key === 'Escape') {
+            event.preventDefault();
+            submitting = false;
+            input.value = String(currentPage);
+            input.blur();
+        }
+    });
+    form.addEventListener('submit', function (event) {
+        event.preventDefault();
+        var raw = (input.value || '').trim();
+        if (!/^\d+$/.test(raw)) {
+            input.value = String(currentPage);
+            try { input.select(); } catch (error) {}
+            return;
+        }
+        var page = Math.min(maxPage, Math.max(1, parseInt(raw, 10)));
+        input.value = String(page);
+        submitting = true;
+        var params = new URLSearchParams();
+        var sortInput = form.querySelector('input[name="rank_sort"]');
+        if (sortInput && sortInput.value) params.set('rank_sort', sortInput.value);
+        params.set('rank_page', String(page));
+        window.location.href = form.action.split('?')[0] + '?' + params.toString();
+    });
+})();
+</script>
+{% endif %}
 {% endblock body %}
