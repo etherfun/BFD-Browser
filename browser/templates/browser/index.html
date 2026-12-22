@@ -130,16 +130,24 @@
 {% endif %}
 
 {% if leaderboard_rows %}
-<section class="page-section glass glow-border">
+<section class="page-section glass glow-border" id="leaderboardSection">
     <div class="section-head">
         <h2 class="section-title">贡献排行榜</h2>
         <div class="d-flex flex-wrap align-items-center gap-2">
             {% if leaderboard_total %}<span class="section-sub">共 {{ leaderboard_total_display }} 位贡献者</span>{% endif %}
-            <a href="?rank_sort=submissions" class="btn btn-sm {% if leaderboard_sort == 'submissions' %}btn-primary{% else %}btn-secondary{% endif %}">提交片段</a>
-            <a href="?rank_sort=skips" class="btn btn-sm {% if leaderboard_sort == 'skips' %}btn-primary{% else %}btn-secondary{% endif %}">跳过次数</a>
-            <a href="?rank_sort=saved" class="btn btn-sm {% if leaderboard_sort == 'saved' %}btn-primary{% else %}btn-secondary{% endif %}">节省时间</a>
+            <a href="?rank_sort=submissions{% if leaderboard_category %}&rank_category={{ leaderboard_category|urlencode }}{% endif %}" data-rank-sort="submissions" class="btn btn-sm {% if leaderboard_sort == 'submissions' %}btn-primary{% else %}btn-secondary{% endif %}">提交片段</a>
+            <a href="?rank_sort=skips{% if leaderboard_category %}&rank_category={{ leaderboard_category|urlencode }}{% endif %}" data-rank-sort="skips" class="btn btn-sm {% if leaderboard_sort == 'skips' %}btn-primary{% else %}btn-secondary{% endif %}">跳过次数</a>
+            <a href="?rank_sort=saved{% if leaderboard_category %}&rank_category={{ leaderboard_category|urlencode }}{% endif %}" data-rank-sort="saved" class="btn btn-sm {% if leaderboard_sort == 'saved' %}btn-primary{% else %}btn-secondary{% endif %}">节省时间</a>
         </div>
     </div>
+    {% if leaderboard_category_choices %}
+    <div class="rank-category-filter" role="group" aria-label="片段类型筛选">
+        <a class="rank-category-chip{% if not leaderboard_category %} is-active{% endif %}" data-rank-category="" href="?rank_sort={{ leaderboard_sort }}"{% if not leaderboard_category %} aria-current="true"{% endif %}>全部类别</a>
+        {% for value, label in leaderboard_category_choices %}
+        <a class="rank-category-chip{% if leaderboard_category == value %} is-active{% endif %}" data-rank-category="{{ value }}" href="?rank_sort={{ leaderboard_sort }}&rank_category={{ value|urlencode }}"{% if value == 'aigc' %} title="AIGC 内容按整体类别 (aigc_overall) 统计"{% endif %}{% if leaderboard_category == value %} aria-current="true"{% endif %}>{{ label }}</a>
+        {% endfor %}
+    </div>
+    {% endif %}
     <div class="table-container">
         <div class="table-responsive">
             <table class="table table-hover modern-table align-middle">
@@ -157,8 +165,8 @@
                     <tr>
                         <td class="text-nowrap">#{{ row.rank }}</td>
                         <td><a href="{% url 'userid' row.user_id %}">{{ row.display_name }}</a></td>
-                        <td class="text-nowrap text-end">{{ row.submissions }}</td>
-                        <td class="text-nowrap text-end">{{ row.skips }}</td>
+                        <td class="text-nowrap text-end">{{ row.submissions_display }}</td>
+                        <td class="text-nowrap text-end">{{ row.skips_display }}</td>
                         <td class="text-nowrap text-end">{{ row.saved_days_display }}</td>
                     </tr>
                     {% endfor %}
@@ -173,7 +181,7 @@
             <ul class="pagination mb-0">
                 <li class="page-item{% if not leaderboard_has_previous %} disabled{% endif %}">
                     {% if leaderboard_has_previous %}
-                    <a class="page-link" href="?rank_sort={{ leaderboard_sort }}&rank_page={{ leaderboard_page|add:'-1' }}" rel="prev">上一页</a>
+                    <a class="page-link" href="?rank_sort={{ leaderboard_sort }}{% if leaderboard_category %}&rank_category={{ leaderboard_category|urlencode }}{% endif %}&rank_page={{ leaderboard_page|add:'-1' }}" rel="prev">上一页</a>
                     {% else %}
                     <span class="page-link">上一页</span>
                     {% endif %}
@@ -181,6 +189,7 @@
                 <li class="page-item page-item--page-input">
                     <form class="page-jump-form" method="get" action="{% url 'index' %}" novalidate>
                         <input type="hidden" name="rank_sort" value="{{ leaderboard_sort }}">
+                        {% if leaderboard_category %}<input type="hidden" name="rank_category" value="{{ leaderboard_category }}">{% endif %}
                         <label class="page-link page-jump-control" for="leaderboardPageInput" title="点击页码输入, 按回车跳转">
                             <input class="page-input" id="leaderboardPageInput" name="rank_page" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="9" autocomplete="off" data-max-pages="{{ leaderboard_total_pages }}" data-current-page="{{ leaderboard_page }}" value="{{ leaderboard_page }}" aria-label="页码, 输入后按回车跳转">
                             <span class="page-total">/ {{ leaderboard_total_pages }}</span>
@@ -189,7 +198,7 @@
                 </li>
                 <li class="page-item{% if not leaderboard_has_next %} disabled{% endif %}">
                     {% if leaderboard_has_next %}
-                    <a class="page-link" href="?rank_sort={{ leaderboard_sort }}&rank_page={{ leaderboard_page|add:'1' }}" rel="next">下一页</a>
+                    <a class="page-link" href="?rank_sort={{ leaderboard_sort }}{% if leaderboard_category %}&rank_category={{ leaderboard_category|urlencode }}{% endif %}&rank_page={{ leaderboard_page|add:'1' }}" rel="next">下一页</a>
                     {% else %}
                     <span class="page-link">下一页</span>
                     {% endif %}
@@ -325,6 +334,8 @@
         var params = new URLSearchParams();
         var sortInput = form.querySelector('input[name="rank_sort"]');
         if (sortInput && sortInput.value) params.set('rank_sort', sortInput.value);
+        var categoryInput = form.querySelector('input[name="rank_category"]');
+        if (categoryInput && categoryInput.value) params.set('rank_category', categoryInput.value);
         params.set('rank_page', String(page));
         window.location.href = form.action.split('?')[0] + '?' + params.toString();
     });

@@ -32,6 +32,11 @@ CATEGORY_LABELS = {name: definition.label for name, definition in CATEGORY_DEFIN
 CATEGORY_GROUPS = {
     'aigc': ('aigc_voiceover', 'aigc_script', 'aigc_video', 'aigc_overall'),
 }
+# The leaderboard API accepts one category per request and rejects the `aigc`
+# group key. Use the overall AIGC subcategory for the leaderboard filter.
+LEADERBOARD_CATEGORY_API_VALUES = {
+    'aigc': 'aigc_overall',
+}
 CATEGORY_CHOICES = tuple(
     (name, CATEGORY_DEFINITIONS[name].label)
     for name in sorted(CATEGORY_DEFINITIONS, key=lambda item: CATEGORY_DEFINITIONS[item].order)
@@ -67,6 +72,11 @@ def category_api_values(values: Iterable[str]) -> list[str]:
             if item and item not in result:
                 result.append(item)
     return result
+
+
+def leaderboard_category_api_value(value: str) -> str:
+    """Return the single category value accepted by the leaderboard API."""
+    return LEADERBOARD_CATEGORY_API_VALUES.get(value, value)
 
 
 def category_label(value: str) -> str:

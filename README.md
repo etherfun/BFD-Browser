@@ -4,7 +4,7 @@
 
 ## 功能与技术栈
 
-- **页面**: 首页 (概览统计与检索), 视频页 (播放器, 锁定分类, 多条件筛选与分页), 片段 UUID 页, 用户 ID 页 (统计, 今日增量与好评统计, 分布, 贡献前 10 片段, 提交日历, 近 7 日分类贡献, 近 90 天收获趋势与最多 10 条最近提交), 用户名精确搜索页, API 设置页 (`/settings/api/`).
+- **页面**: 首页 (概览统计与检索; 贡献排行榜支持按提交片段/跳过次数/节省时间排序, 按片段类型筛选与分页), 视频页 (播放器, 锁定分类, 多条件筛选与分页), 片段 UUID 页, 用户 ID 页 (统计, 今日增量与好评统计, 分布, 贡献前 10 片段, 提交日历, 近 7 日分类贡献, 近 90 天收获趋势与最多 10 条最近提交), 用户名精确搜索页, API 设置页 (`/settings/api/`).
 - **用户贡献**: 用户 ID 页读取 `contributionStats`, 在用户统计中补充今日增量与好评/跳过片段使用情况, 并展示累计与近 7 日片段排行 (按跳过次数或节省时长排序, 支持 `?rankRange=lifetime|week&rankSort=bySkips|bySavedMs`), 年度提交日历 (悬停提示与点击查看每日提交/跳过/节省), 近期分类贡献与近 90 天收获趋势. `contributionStats` 不可用或仅返回基础字段时自动降级为旧版布局与 `lastSegment` 回退.
 - **数据来源**: 首页平台概览、今日数据、分类分布与近 7 日趋势来自新上游 `overview` (对应 `/community`), 贡献排行榜来自 `leaderboard` (对应 `/rank`); 旧版 `getTotalStats`, `getDaysSavedFormatted` 与 `communityStats` 仅作兼容回退.
 - **兼容接口**: 代理 `getTotalStats`, `getTopUsers`, `getTopCategoryUsers`, `getDaysSavedFormatted`.

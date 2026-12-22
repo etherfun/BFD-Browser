@@ -27,6 +27,7 @@ from .categories import (
     action_type_label,
     category_api_values,
     category_label,
+    leaderboard_category_api_value,
     normalize_category_key,
 )
 from .filters import SearchFilters, default_api_kwargs
@@ -1235,6 +1236,8 @@ def _leaderboard_rows(payload) -> list[dict]:
             'display_name': display_name,
             'submissions': _as_int(item.get('submissions')),
             'skips': _as_int(item.get('skips')),
+            'submissions_display': _format_number(item.get('submissions')),
+            'skips_display': _format_number(item.get('skips')),
             'saved_days_display': f'{_as_float(item.get("savedMs")) / 86_400_000:,.2f} 天',
         })
     return rows
@@ -1356,12 +1359,19 @@ def fetch_home_dashboard(
     *,
     client=None,
     rank_sort: str = 'submissions',
+    rank_category: str = '',
     rank_page: int = 1,
     leaderboard_limit: int = 10,
 ) -> dict[str, Any]:
     """Return overview, today stats, category breakdown, 7-day history, and leaderboard."""
     api = client or get_client()
     normalized_sort = rank_sort if rank_sort in VALID_LEADERBOARD_SORTS else 'submissions'
+    normalized_category = rank_category if rank_category in CATEGORY_LABELS else ''
+    api_category = (
+        leaderboard_category_api_value(normalized_category)
+        if normalized_category
+        else None
+    )
     normalized_page = max(1, _as_int(rank_page, 1))
     tiles, error_message, overview_payload, used_community_fallback = _fetch_overview_bundle(api)
 
@@ -1385,6 +1395,7 @@ def fetch_home_dashboard(
                 sort=normalized_sort,
                 page=normalized_page,
                 limit=leaderboard_limit,
+                category=api_category,
             )
         except SponsorBlockApiBadRequest:
             if normalized_page <= 1:
@@ -1393,6 +1404,7 @@ def fetch_home_dashboard(
                 sort=normalized_sort,
                 page=1,
                 limit=leaderboard_limit,
+                category=api_category,
             )
             first_pagination = first_payload.get('pagination') if isinstance(first_payload, dict) else None
             first_total_pages = (
@@ -1407,6 +1419,7 @@ def fetch_home_dashboard(
                 sort=normalized_sort,
                 page=clamped_page,
                 limit=leaderboard_limit,
+                category=api_category,
             )
         leaderboard_rows = _leaderboard_rows(leaderboard_payload)
         pagination = leaderboard_payload.get('pagination') if isinstance(leaderboard_payload, dict) else None
@@ -1427,6 +1440,8 @@ def fetch_home_dashboard(
         'overview_history': _overview_history(overview_payload, limit=7),
         'leaderboard_rows': leaderboard_rows,
         'leaderboard_sort': normalized_sort,
+        'leaderboard_category': normalized_category,
+        'leaderboard_category_choices': CATEGORY_CHOICES,
         'leaderboard_page': leaderboard_page,
         'leaderboard_total': leaderboard_total,
         'leaderboard_total_display': f'{leaderboard_total:,}',

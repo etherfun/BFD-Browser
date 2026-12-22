@@ -1379,6 +1379,85 @@ class BrowserViewTests(SimpleTestCase):
             {'sort': 'submissions', 'page': 1, 'limit': 10, 'category': None},
         ])
 
+    def test_home_leaderboard_category_filter_passes_category_and_renders_chips(self):
+        self.api.leaderboard_error = None
+
+        response = self.client.get('/?rank_sort=skips&rank_category=sponsor')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'data-rank-category="sponsor"')
+        self.assertContains(response, 'class="rank-category-chip is-active" data-rank-category="sponsor"')
+        self.assertContains(response, 'href="?rank_sort=submissions&rank_category=sponsor"')
+        self.assertContains(response, 'href="?rank_sort=skips"')
+        self.assertContains(response, 'href="?rank_sort=skips&rank_category=sponsor&rank_page=2"')
+        self.assertContains(response, 'name="rank_category" value="sponsor"')
+        self.assertContains(response, '全部类别')
+        self.assertEqual(self.api.leaderboard_calls, [
+            {'sort': 'skips', 'page': 1, 'limit': 10, 'category': 'sponsor'},
+        ])
+
+    def test_home_leaderboard_category_preserved_across_pages(self):
+        self.api.leaderboard_error = None
+        self.api.leaderboard_result['pagination'].update({
+            'page': 2,
+            'total': 25,
+            'totalPages': 3,
+        })
+
+        response = self.client.get('/?rank_sort=skips&rank_category=sponsor&rank_page=2')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, '第 2 / 3 页 · 共 25 位')
+        self.assertContains(response, 'href="?rank_sort=skips&rank_category=sponsor&rank_page=1"')
+        self.assertContains(response, 'href="?rank_sort=skips&rank_category=sponsor&rank_page=3"')
+        self.assertContains(response, 'href="?rank_sort=saved&rank_category=sponsor"')
+        self.assertContains(response, 'name="rank_category" value="sponsor"')
+        self.assertContains(response, "categoryInput && categoryInput.value) params.set('rank_category', categoryInput.value)")
+        self.assertEqual(self.api.leaderboard_calls, [
+            {'sort': 'skips', 'page': 2, 'limit': 10, 'category': 'sponsor'},
+        ])
+
+    def test_home_leaderboard_aigc_filter_uses_overall_api_category(self):
+        self.api.leaderboard_error = None
+
+        response = self.client.get('/?rank_sort=submissions&rank_category=aigc')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'class="rank-category-chip is-active" data-rank-category="aigc"')
+        self.assertContains(response, 'title="AIGC 内容按整体类别 (aigc_overall) 统计"')
+        self.assertContains(response, 'href="?rank_sort=submissions&rank_category=aigc"')
+        self.assertEqual(self.api.leaderboard_calls, [
+            {'sort': 'submissions', 'page': 1, 'limit': 10, 'category': 'aigc_overall'},
+        ])
+
+    def test_home_leaderboard_invalid_category_defaults_to_all(self):
+        self.api.leaderboard_error = None
+
+        response = self.client.get('/?rank_sort=skips&rank_category=bogus')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'class="rank-category-chip is-active" data-rank-category=""')
+        self.assertNotContains(response, 'rank_category=bogus')
+        self.assertNotContains(response, 'type="hidden" name="rank_category"')
+        self.assertEqual(self.api.leaderboard_calls, [
+            {'sort': 'skips', 'page': 1, 'limit': 10, 'category': None},
+        ])
+
+    def test_home_leaderboard_out_of_range_page_retries_keep_category(self):
+        self.api.leaderboard_error = None
+        self.api.leaderboard_max_page = 3
+
+        response = self.client.get('/?rank_sort=skips&rank_category=intro&rank_page=999')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, '第 3 / 3 页 · 共 25 位')
+        self.assertContains(response, 'href="?rank_sort=skips&rank_category=intro&rank_page=2"')
+        self.assertEqual(self.api.leaderboard_calls, [
+            {'sort': 'skips', 'page': 999, 'limit': 10, 'category': 'intro'},
+            {'sort': 'skips', 'page': 1, 'limit': 10, 'category': 'intro'},
+            {'sort': 'skips', 'page': 3, 'limit': 10, 'category': 'intro'},
+        ])
+
     def test_home_redirects_video_ids_and_urls(self):
         for value in (BVID, f'https://www.bilibili.com/video/{BVID}/?p=2'):
             with self.subTest(value=value):
