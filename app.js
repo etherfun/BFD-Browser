@@ -1830,8 +1830,18 @@
     /* ------------------------------------------------------------------ */
 
     function playerHtml(videoId) {
-        return '<div class="ratio ratio-16x9"><iframe src="//player.bilibili.com/player.html?isOutside=true&bvid=' + encodeURIComponent(videoId) +
-            '" title="B站视频播放器" scrolling="no" border="0" frameborder="no" framespacing="0" allowfullscreen="true"></iframe></div>';
+        return '<div class="player-shell" data-player-shell data-video-id="' + esc(videoId) + '" data-player-state="fallback">' +
+            '<div class="ratio ratio-16x9"><iframe src="https://player.bilibili.com/player.html?isOutside=true&bvid=' + encodeURIComponent(videoId) +
+            '" title="B站视频播放器" allow="autoplay; fullscreen; picture-in-picture" scrolling="no" border="0" frameborder="no" framespacing="0" allowfullscreen="true"></iframe></div>' +
+            '<div class="player-skip-bar">' +
+                '<label class="player-skip-toggle">' +
+                    '<input type="checkbox" class="form-check-input" data-player-skip-toggle disabled>' +
+                    '<span>自动跳过片段</span>' +
+                    '<span class="player-skip-badge" title="自动跳过需要完整版 Django 服务端的 B 站 API 代理, 静态 Pages 暂不可用">实验性</span>' +
+                '</label>' +
+                '<span class="player-skip-status" data-player-skip-status role="status" aria-live="polite">静态页暂不支持自动跳过, 当前使用普通 B 站播放器</span>' +
+            '</div>' +
+        '</div>';
     }
 
     async function renderVideoRoute(route, token) {
