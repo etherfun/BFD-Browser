@@ -2,7 +2,9 @@
 """Tests for the API-backed browser: filters, view models, views, and data loading."""
 import copy
 import html
+import io
 from unittest.mock import patch
+from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from django.conf import settings
@@ -22,7 +24,15 @@ from .api_config import (
     normalize_api_base,
     validate_api_base,
 )
+from .bili_player import (
+    BiliProxyError,
+    MAX_BODY_BYTES,
+    build_bili_api_url,
+    fetch_bili_api,
+    normalize_bili_api_path,
+)
 from .api_data import (
+    build_player_segments,
     fetch_overview_stats,
     fetch_segment,
     fetch_segment_page,
@@ -1181,6 +1191,209 @@ class ApiDataLayerTests(SimpleTestCase):
         self.assertIn('无法连接', friendly_api_error(SponsorBlockApiUnavailable('offline')))
 
 
+class PlayerSegmentTests(SimpleTestCase):
+    def _segment(self, uuid, start=10.0, end=20.0, **overrides):
+        return parse_search_segment(make_search_segment(uuid, startTime=start, endTime=end, **overrides))
+
+    def test_build_player_segments_keeps_only_active_skippable_segments(self):
+        active_unknown = self._segment(UUID1, 20.0, 25.5)
+        active_skip = self._segment(UUID2, 5.0, 9.25)
+        active_skip.active_in_skip = True
+        muted = self._segment('3' * 8 + '-3333-4333-8333-' + '3' * 12, 1.0, 2.0, actionType='mute')
+        muted.active_in_skip = True
+        full = self._segment('4' * 8 + '-4444-4444-8444-' + '4' * 12, 1.0, 2.0, actionType='full')
+        full.active_in_skip = True
+        inactive = self._segment('5' * 8 + '-5555-4555-8555-' + '5' * 12, 1.0, 2.0)
+        inactive.active_in_skip = False
+        hidden = self._segment('6' * 8 + '-6666-4666-8666-' + '6' * 12, 1.0, 2.0, hidden=1)
+        hidden.active_in_skip = True
+        empty = self._segment('7' * 8 + '-7777-4777-8777-' + '7' * 12, 1.0, 1.0)
+        empty.active_in_skip = True
+        legacy = self._segment('8' * 8 + '-8888-4888-8888-' + '8' * 12, -1.0, 2.0, actionType='')
+        legacy.active_in_skip = True
+        duplicate = self._segment(UUID2, 6.0, 7.0)
+        duplicate.active_in_skip = True
+
+        result = build_player_segments([
+            active_unknown, muted, active_skip, full, inactive,
+            hidden, empty, legacy, duplicate,
+        ])
+
+        self.assertEqual(result, [
+            {'u': '8' * 8 + '-8888-4888-8888-' + '8' * 12, 's': 0.0, 'e': 2.0},
+            {'u': UUID2, 's': 5.0, 'e': 9.25},
+            {'u': UUID1, 's': 20.0, 'e': 25.5},
+        ])
+
+    def test_build_player_segments_handles_missing_fields_safely(self):
+        segment = self._segment('', 12.5, 25.0)
+        segment.uuid = ''
+        result = build_player_segments([segment])
+        self.assertEqual(result, [{'u': 'seg-0', 's': 12.5, 'e': 25.0}])
+
+
+class _FakeBiliResponse:
+    def __init__(self, body=b'{"code":0}', status=200, content_type='application/json; charset=utf-8'):
+        self._body = body
+        self.status = status
+        self.headers = {'Content-Type': content_type}
+
+    def read(self, size=-1):
+        if size is None or size < 0:
+            data, self._body = self._body, b''
+            return data
+        data, self._body = self._body[:size], self._body[size:]
+        return data
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc_info):
+        return False
+
+
+class BiliPlayerProxyTests(SimpleTestCase):
+    def test_normalize_bili_api_path_accepts_only_player_api_prefixes(self):
+        self.assertEqual(normalize_bili_api_path('x/player/wbi/playurl'), 'x/player/wbi/playurl')
+        self.assertEqual(
+            normalize_bili_api_path('bapis/bilibili.api.ticket.v1.Ticket/GenWebTicket'),
+            'bapis/bilibili.api.ticket.v1.Ticket/GenWebTicket',
+        )
+        for value in [
+            '', 'favicon.ico', 'x/../secret', 'x//secret', 'x/a\\b', 'x/a b',
+            'https://api.bilibili.com/x/player/wbi/playurl', 'x/%2e%2e/y',
+            'x/' + 'a' * 600, '/x/player/wbi/playurl', 'api.bilibili.com/x/y',
+        ]:
+            with self.subTest(value=value):
+                self.assertIsNone(normalize_bili_api_path(value))
+
+    def test_build_bili_api_url_forwards_query_and_rejects_bad_input(self):
+        self.assertEqual(
+            build_bili_api_url('x/player/wbi/playurl', '?bvid=BV1e9mSzKEzY&cid=1'),
+            'https://api.bilibili.com/x/player/wbi/playurl?bvid=BV1e9mSzKEzY&cid=1',
+        )
+        self.assertEqual(
+            build_bili_api_url('x/player/wbi/playurl', ''),
+            'https://api.bilibili.com/x/player/wbi/playurl',
+        )
+        self.assertIsNone(build_bili_api_url('favicon.ico', 'a=1'))
+        self.assertIsNone(build_bili_api_url('x/player/wbi/playurl', 'a=' + 'b' * 9000))
+
+    def test_fetch_bili_api_sets_player_origin_headers(self):
+        fake = _FakeBiliResponse(b'{"code":0}', status=200)
+        with patch('browser.bili_player.urlopen', return_value=fake) as mocked:
+            result = fetch_bili_api('x/player/wbi/playurl', 'bvid=BV1e9mSzKEzY', timeout=7)
+
+        self.assertEqual(result, (200, 'application/json; charset=utf-8', b'{"code":0}'))
+        request = mocked.call_args.args[0]
+        headers = {key.lower(): value for key, value in request.header_items()}
+        self.assertEqual(request.full_url, 'https://api.bilibili.com/x/player/wbi/playurl?bvid=BV1e9mSzKEzY')
+        self.assertEqual(headers['origin'], 'https://player.bilibili.com')
+        self.assertEqual(headers['referer'], 'https://player.bilibili.com/')
+        self.assertEqual(headers['sec-fetch-site'], 'same-site')
+        self.assertIn('Chrome/', headers['user-agent'])
+        self.assertEqual(mocked.call_args.kwargs['timeout'], 7.0)
+
+    def test_fetch_bili_api_passes_through_http_error(self):
+        error = HTTPError(
+            'https://api.bilibili.com/x/player/wbi/playurl',
+            412,
+            'Precondition Failed',
+            {'Content-Type': 'text/html'},
+            io.BytesIO(b'blocked'),
+        )
+        with patch('browser.bili_player.urlopen', side_effect=error):
+            status, content_type, body = fetch_bili_api('x/player/wbi/playurl', 'bvid=x')
+        self.assertEqual((status, content_type, body), (412, 'text/html', b'blocked'))
+
+    def test_fetch_bili_api_wraps_transport_error(self):
+        with patch('browser.bili_player.urlopen', side_effect=URLError('offline')):
+            with self.assertRaises(BiliProxyError):
+                fetch_bili_api('x/player/wbi/playurl', 'bvid=x')
+
+    def test_fetch_bili_api_rejects_oversized_body(self):
+        fake = _FakeBiliResponse(b'x' * (MAX_BODY_BYTES + 1))
+        with patch('browser.bili_player.urlopen', return_value=fake):
+            with self.assertRaises(BiliProxyError):
+                fetch_bili_api('x/player/wbi/playurl', 'bvid=x')
+
+
+class BiliPlayerProxyViewTests(SimpleTestCase):
+    def test_proxy_forwards_query_and_sets_sandbox_cors_headers(self):
+        fake = _FakeBiliResponse(b'{"code":0,"data":{}}')
+        with patch('browser.bili_player.urlopen', return_value=fake) as mocked:
+            response = self.client.get(
+                '/__bili_api__/x/player/wbi/playurl?bvid=BV1e9mSzKEzY&cid=1',
+                HTTP_ORIGIN='null',
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.content, b'{"code":0,"data":{}}')
+        self.assertTrue(response['Content-Type'].startswith('application/json'))
+        self.assertEqual(response['Access-Control-Allow-Origin'], 'null')
+        self.assertEqual(response['Access-Control-Allow-Credentials'], 'true')
+        self.assertEqual(response['Cache-Control'], 'no-store, private, max-age=0')
+        self.assertEqual(response['X-Content-Type-Options'], 'nosniff')
+        request = mocked.call_args.args[0]
+        self.assertEqual(
+            request.full_url,
+            'https://api.bilibili.com/x/player/wbi/playurl?bvid=BV1e9mSzKEzY&cid=1',
+        )
+
+    def test_proxy_allows_sandboxed_null_origin_and_rejects_other_origins(self):
+        fake = _FakeBiliResponse()
+        with patch('browser.bili_player.urlopen', return_value=fake):
+            sandboxed = self.client.get(
+                '/__bili_api__/x/player/wbi/v2?aid=1',
+                HTTP_ORIGIN='null',
+            )
+            foreign = self.client.get(
+                '/__bili_api__/x/player/wbi/v2?aid=1',
+                HTTP_ORIGIN='https://example.test',
+            )
+            direct = self.client.get('/__bili_api__/x/player/wbi/v2?aid=1')
+        self.assertEqual(sandboxed['Access-Control-Allow-Origin'], 'null')
+        self.assertEqual(sandboxed['Access-Control-Allow-Credentials'], 'true')
+        self.assertNotIn('Access-Control-Allow-Origin', foreign)
+        self.assertNotIn('Access-Control-Allow-Credentials', foreign)
+        self.assertEqual(direct['Access-Control-Allow-Origin'], '*')
+
+    def test_proxy_rejects_invalid_paths_without_calling_upstream(self):
+        with patch('browser.bili_player.urlopen') as mocked:
+            response = self.client.get('/__bili_api__/favicon.ico', HTTP_ORIGIN='null')
+        self.assertEqual(response.status_code, 404)
+        self.assertEqual(response['Access-Control-Allow-Origin'], 'null')
+        self.assertEqual(response.json()['code'], -404)
+        mocked.assert_not_called()
+
+    def test_proxy_passes_through_upstream_http_errors(self):
+        error = HTTPError(
+            'https://api.bilibili.com/x/player/wbi/playurl',
+            412,
+            'Precondition Failed',
+            {'Content-Type': 'text/html'},
+            io.BytesIO(b'blocked'),
+        )
+        with patch('browser.bili_player.urlopen', side_effect=error):
+            response = self.client.get('/__bili_api__/x/player/wbi/playurl?bvid=x', HTTP_ORIGIN='null')
+        self.assertEqual(response.status_code, 412)
+        self.assertEqual(response.content, b'blocked')
+        self.assertEqual(response['Access-Control-Allow-Origin'], 'null')
+
+    def test_proxy_returns_502_when_upstream_is_unreachable(self):
+        with patch('browser.bili_player.urlopen', side_effect=URLError('offline')):
+            response = self.client.get('/__bili_api__/x/player/wbi/playurl?bvid=x', HTTP_ORIGIN='null')
+        self.assertEqual(response.status_code, 502)
+        self.assertEqual(response['Access-Control-Allow-Origin'], 'null')
+        self.assertEqual(response.json()['code'], -502)
+
+    def test_proxy_is_get_only(self):
+        with patch('browser.bili_player.urlopen') as mocked:
+            response = self.client.post('/__bili_api__/x/player/wbi/playurl', {'a': '1'})
+        self.assertEqual(response.status_code, 405)
+        mocked.assert_not_called()
+
+
 @override_settings(CACHES=TEST_CACHES, BSB_API_BASE_URL='https://api.example.test/api')
 class BrowserViewTests(SimpleTestCase):
     def setUp(self):
@@ -1585,6 +1798,54 @@ class BrowserViewTests(SimpleTestCase):
         self.assertEqual(response.context['hidden_count'], 1)
         self.assertEqual(response.context['hidden_flag_count'], 0)
         self.assertEqual(response.context['missing_from_skip_count'], 1)
+
+    def test_video_page_configures_player_skip_segments(self):
+        self.api.skip_segments_error = None
+        self.api.skip_segments_result = [{'UUID': UUID1}, {'UUID': UUID2}]
+        self.api.search_result = make_search_payload(segments=[
+            make_search_segment(UUID1, startTime=12.5, endTime=25.0),
+            make_search_segment(UUID2, startTime=50.0, endTime=60.0, actionType='mute'),
+            make_search_segment('3' * 8 + '-3333-4333-8333-' + '3' * 12, startTime=30.0, endTime=40.0),
+        ], count=3)
+
+        response = self.client.get(self.video_url)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.context['player_segments'], [{'u': UUID1, 's': 12.5, 'e': 25.0}])
+        self.assertContains(response, 'data-player-shell')
+        self.assertContains(response, f'data-video-id="{BVID}"')
+        self.assertContains(response, 'data-player-proxy="/__bili_api__/x"')
+        self.assertContains(response, 'player-skip.js')
+        self.assertContains(response, 'playerSegments')
+        self.assertContains(response, '自动跳过片段')
+        self.assertContains(response, '实验性')
+
+    def test_video_page_player_segments_use_all_segments_when_filters_active(self):
+        skip_item = make_search_segment(UUID1, startTime=12.5, endTime=25.0, actionType='skip')
+        mute_item = make_search_segment(UUID2, startTime=30.0, endTime=40.0, actionType='mute')
+
+        def handler(video_id, page, kwargs):
+            source = [mute_item] if kwargs.get('action_types') == ['mute'] else [skip_item, mute_item]
+            return make_search_payload(segments=source if page == 0 else [], count=len(source), page=page)
+
+        self.api.search_segments_handler = handler
+        response = self.client.get(self.video_url + '?actionType=mute')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual([seg.uuid for seg in response.context['segments']], [UUID2])
+        self.assertEqual(response.context['player_segments'], [{'u': UUID1, 's': 12.5, 'e': 25.0}])
+
+    def test_uuid_page_configures_player_skip_segments(self):
+        self.api.skip_segments_error = None
+        self.api.skip_segments_result = [{'UUID': UUID1}]
+
+        response = self.client.get(self.uuid_url)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.context['player_segments'], [{'u': UUID1, 's': 12.5, 'e': 25.0}])
+        self.assertContains(response, 'data-player-shell')
+        self.assertContains(response, f'data-video-id="{BVID}"')
+        self.assertContains(response, 'playerSegments')
 
     def test_video_unfiltered_page_two_reuses_page_count(self):
         items = [

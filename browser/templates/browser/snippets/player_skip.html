@@ -1,0 +1,16 @@
+{# SPDX-License-Identifier: AGPL-3.0-or-later #}
+<div class="player-shell" data-player-shell data-video-id="{{ videoid }}" data-player-proxy="{% url 'bili_api_proxy' 'x' %}" data-player-state="loading">
+    <div class="ratio ratio-16x9">
+        <iframe data-player-frame title="B站视频播放器" allow="autoplay; fullscreen; picture-in-picture"
+            scrolling="no" border="0" frameborder="no" framespacing="0" allowfullscreen="true"></iframe>
+    </div>
+    <div class="player-skip-bar">
+        <label class="player-skip-toggle">
+            <input type="checkbox" class="form-check-input" data-player-skip-toggle>
+            <span>自动跳过片段</span>
+            <span class="player-skip-badge" title="实验性功能: 播放器页面通过 CORS 在本站页面内加载, 跳过脚本仅在本地运行">实验性</span>
+        </label>
+        <span class="player-skip-status" data-player-skip-status role="status" aria-live="polite">正在加载播放器...</span>
+    </div>
+    {{ player_segments|json_script:"playerSegments" }}
+</div>

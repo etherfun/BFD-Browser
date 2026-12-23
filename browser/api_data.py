@@ -1243,6 +1243,44 @@ def _leaderboard_rows(payload) -> list[dict]:
     return rows
 
 
+def build_player_segments(segments: Iterable[Segment]) -> list[dict]:
+    """Return compact active skip segments for the embedded player skip hook.
+
+    Only segments that should be skipped (actionType ``skip`` or empty legacy
+    value) and that are present in ``skipSegments`` (``active_in_skip`` not
+    False) are included. ``active_in_skip`` is None when ``skipSegments`` was
+    unavailable, in which case the segment is kept.
+    """
+    items: list[dict] = []
+    seen: set[str] = set()
+    for segment in segments:
+        if segment.hidden or segment.active_in_skip is False:
+            continue
+        action_type = (segment.action_type or '').strip()
+        if action_type and action_type != 'skip':
+            continue
+        start = segment.start_time
+        end = segment.end_time
+        if not (math.isfinite(start) and math.isfinite(end)):
+            continue
+        start = round(max(0.0, start), 3)
+        end = round(end, 3)
+        if end <= start:
+            continue
+        uuid = (segment.uuid or '').strip()
+        if uuid:
+            if uuid in seen:
+                continue
+            seen.add(uuid)
+        items.append({
+            'u': uuid or f'seg-{len(items)}',
+            's': start,
+            'e': end,
+        })
+    items.sort(key=lambda item: (item['s'], item['e']))
+    return items
+
+
 def _fetch_overview_bundle(api) -> tuple[list[dict], str | None, dict | None, bool]:
     """Fetch homepage overview tiles plus optional ``overview`` payload.
 

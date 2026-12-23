@@ -6,6 +6,7 @@ import logging
 import re
 from urllib.parse import urlencode, urlparse, urlsplit
 
+from django.http import HttpResponse
 from django.shortcuts import redirect, render
 from django.urls import reverse
 from django.views.decorators.http import require_GET, require_http_methods
@@ -26,6 +27,7 @@ from .api_config import (
 )
 from .api_data import (
     apply_active_segment_uuids,
+    build_player_segments,
     build_user_choices,
     fetch_active_segment_uuids,
     fetch_all_segments,
@@ -40,6 +42,7 @@ from .api_data import (
     friendly_api_error,
     summarize_segment_states,
 )
+from .bili_player import BiliProxyError, fetch_bili_api, normalize_bili_api_path
 from .categories import ACTION_TYPE_CHOICES, CATEGORY_CHOICES
 from .filters import parse_search_filters
 
@@ -233,6 +236,7 @@ def video_detail(request, videoid):
     context = {
         'videoid': videoid,
         'total_submissions': total_submissions,
+        'player_segments': build_player_segments(stats_segments),
         'lockcategories_skip': lock_groups['skip'],
         'lockcategories_mute': lock_groups['mute'],
         'lockcategories_full': lock_groups['full'],
@@ -289,6 +293,7 @@ def uuid_detail(request, uuid):
     context = {
         'segment': segment,
         'videoid': segment.video_id,
+        'player_segments': build_player_segments(stats_segments),
         'submitter': submitter,
         'username': segment.user_name,
         'vip': segment.user_is_vip,
@@ -481,6 +486,40 @@ def api_settings(request):
         next_value=next_url,
     )
     return render(request, 'browser/settings.html', context)
+
+
+@require_GET
+def bili_api_proxy(request, api_path):
+    """Proxy a restricted Bilibili player API request (experimental skip hook)."""
+    if normalize_bili_api_path(api_path) is None:
+        status, content_type, body = (
+            404,
+            'application/json',
+            b'{"code":-404,"message":"not found"}',
+        )
+    else:
+        try:
+            status, content_type, body = fetch_bili_api(
+                api_path,
+                request.META.get('QUERY_STRING', ''),
+            )
+        except BiliProxyError as exc:
+            logger.warning('Bilibili player API proxy failed for %s: %s', api_path, exc)
+            status, content_type, body = (
+                502,
+                'application/json',
+                b'{"code":-502,"message":"Bilibili API proxy unavailable"}',
+            )
+    response = HttpResponse(body, status=status, content_type=content_type)
+    origin = request.headers.get('Origin')
+    if origin == 'null':
+        response['Access-Control-Allow-Origin'] = 'null'
+        response['Access-Control-Allow-Credentials'] = 'true'
+    elif not origin:
+        response['Access-Control-Allow-Origin'] = '*'
+    response['Cache-Control'] = 'no-store, private, max-age=0'
+    response['X-Content-Type-Options'] = 'nosniff'
+    return response
 
 
 def view_404(request, exception=None):
